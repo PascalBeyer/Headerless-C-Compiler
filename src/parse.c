@@ -2090,30 +2090,43 @@ func void parse_initializer_list(struct context *context, struct ast_type *type_
         .offset_at = base_offset,
     };
     
-    if(type_to_initialize->kind == AST_struct || type_to_initialize->kind == AST_union){
-        struct ast_compound_type *ast_struct = (struct ast_compound_type *)type_to_initialize;
+    if(type_to_initialize->size == 0 && !(type_to_initialize->flags & TYPE_FLAG_ends_in_array_of_unknown_size)){
+        //
+        // struct {} x = {}; is allowed, struct {} x = {10}; is not!
+        // The same holds for zero-sized types whose only member is a
+        // zero-length array. A trailing flexible array member is the
+        // exception: it is initialized by the elements after it.
+        //
         
-        if(ast_struct->base.size == 0 && !(ast_struct->base.flags & TYPE_FLAG_ends_in_array_of_unknown_size)){
-            //
-            // struct {} x = {}; is allowed, struct {} x = {10}; is not!
-            // The same holds for zero-sized types whose only member is a
-            // zero-length array. A trailing flexible array member is the
-            // exception: it is initialized by the elements after it.
-            //
-            if(!peek_token(context, TOKEN_closed_curly)){
-                char *empty_or_zero_sized = ast_struct->amount_of_members ? "zero-sized" : "empty";
+        if(!peek_token(context, TOKEN_closed_curly)){
+            
+            if(type_to_initialize->kind == AST_array_type){
+                struct ast_array_type *array_type = (struct ast_array_type *)type_to_initialize;
+                if(array_type->amount_of_elements == 0){
+                    report_error(context, get_current_token_for_error_report(context), "Cannot initialize an array of length zero with non-empty initializer-list.");
+                    goto error;
+                }else{
+                    // Somewhat weird but fine:
+                    // 
+                    //    struct {} a[10] = { {}, {}, {}, {}, };
+                    //    
+                }
+            }else{
                 begin_error_report(context);
+                struct ast_compound_type *ast_struct = (struct ast_compound_type *)type_to_initialize;
+                char *empty_or_zero_sized = ast_struct->amount_of_members ? "zero-sized" : "empty";
                 report_error(context, get_current_token_for_error_report(context), "Cannot initialize an %s structure with non-empty initializer-list.", empty_or_zero_sized);
                 report_error(context, ast_struct->identifier, "... Here is the definition of the %s structure.", empty_or_zero_sized);
                 end_error_report(context);
                 goto error;
             }
-        }else{
+            
+        }
+    }else{
+        if(type_to_initialize->kind == AST_struct || type_to_initialize->kind == AST_union){
+            struct ast_compound_type *ast_struct = (struct ast_compound_type *)type_to_initialize;
             initial_node.offset_at += ast_struct->members[0].offset_in_type; // Can be non-zero for struct {int : 32; int a; };
         }
-        
-        initial_node.member_at = 0;
-        
     }
     
     // :trailing_arrays
@@ -5279,7 +5292,6 @@ case NUMBER_KIND_##type:{ \
             u8 *ir_arena_start = enter_dead_code(context);
             u8 *ir_arena_reset = ir_arena_start;
             
-            
             struct expr choice_expression = parse_expression(context, /*skip_comma_expression*/1);
             maybe_load_address_for_array_or_function(context, IR_load_address, &choice_expression);
             maybe_insert_cast_from_special_int_to_int(context, &choice_expression, /*is_lhs*/0);
@@ -5376,6 +5388,8 @@ case NUMBER_KIND_##type:{ \
                     }
                 }
             }
+            
+            if(context->should_sleep) return invalid_ast(context);
             
             if(choosen_expression.ir){
                 operand = choosen_expression;
@@ -6569,57 +6583,47 @@ case NUMBER_KIND_##type:{ \
                 if(op_rhs->ir->kind == IR_integer_literal){
                     struct ir_integer_literal *literal =(struct ir_integer_literal *)op_rhs->ir;
                     
-                    if(type_is_signed(op_rhs->resolved_type)){
-                        b32 should_error = false;
-                        switch(op_rhs->resolved_type->size){
-                            case 1: should_error = (literal->_s8  < 0); break;
-                            case 2: should_error = (literal->_s16 < 0); break;
-                            case 4: should_error = (literal->_s32 < 0); break;
-                            case 8: should_error = (literal->_s64 < 0); break;
-                            invalid_default_case();
-                        }
-                        if(should_error){
-                            report_error(context, operand.token, "Cannot shift by a negative amount.");
-                            return operand;
-                        }
-                    }
-                    
                     u64 value = integer_literal_as_u64(op_rhs);
+                    u8 truncated_value = (u8)(value & ((u64)op_lhs->resolved_type->size * 8 - 1));
                     
-                    // @cleanup: overflow on the right hand side?
-                    // we only have to check the u8 part as that is the only thing that gets used.
-                    if(value > (u64)op_lhs->resolved_type->size * 8){
-                        report_error(context, stack_entry->token, "Shift by '%llu' but lhs has only '%lld' bits.", value, op_lhs->resolved_type->size * 8);
-                        return operand;
+                    if(value >= (u64)op_lhs->resolved_type->size * 8){
+                        
+                        if(type_is_signed(op_rhs->resolved_type) && integer_literal_as_s64(op_rhs) < 0){
+                            report_warning(context, WARNING_negative_shift, operand.token, "Shift by a negative amount. Resulting shift is %u.", truncated_value);
+                        }else{
+                            report_warning(context, WARNING_shift_overflow, stack_entry->token, "Shift by '%llu' but lhs has only '%lld' bits. Truncated to '%u'.", value, op_lhs->resolved_type->size * 8, truncated_value);
+                        }
+                        
+                        // x86 masks the shift count, so fold with the same value.
+                        value = truncated_value;
+                        literal->_u8 = truncated_value;
                     }
                     
                     if(op_lhs->ir->kind == IR_integer_literal){
                         struct ir_integer_literal *lhs_lit = cast(struct ir_integer_literal *)op_lhs->ir;
                         struct ir_integer_literal *rhs_lit = literal;
                         
-                        // @note: I think these shifts are implicitly arithmetic when they have to be.
-                        
                         struct ast_type *lhs_type = op_lhs->resolved_type;
                         
                         if(ast_kind == AST_binary_left_shift){
                             if(lhs_type == &globals.typedef_s32){
-                                lhs_lit->_s32 <<= rhs_lit->_u8;
+                                lhs_lit->_s32 <<= truncated_value;
                             }else if(lhs_type == &globals.typedef_u32){
-                                lhs_lit->_u32 <<= rhs_lit->_u8;
+                                lhs_lit->_u32 <<= truncated_value;
                             }else if(lhs_type == &globals.typedef_s64){
-                                lhs_lit->_s64 <<= rhs_lit->_u8;
+                                lhs_lit->_s64 <<= truncated_value;
                             }else if(lhs_type == &globals.typedef_u64){
-                                lhs_lit->_u64 <<= rhs_lit->_u8;
+                                lhs_lit->_u64 <<= truncated_value;
                             }
                         }else{
                             if(lhs_type == &globals.typedef_s32){
-                                lhs_lit->_s32 >>= rhs_lit->_u8;
+                                lhs_lit->_s32 >>= truncated_value;
                             }else if(lhs_type == &globals.typedef_u32){
-                                lhs_lit->_u32 >>= rhs_lit->_u8;
+                                lhs_lit->_u32 >>= truncated_value;
                             }else if(lhs_type == &globals.typedef_s64){
-                                lhs_lit->_s64 >>= rhs_lit->_u8;
+                                lhs_lit->_s64 >>= truncated_value;
                             }else if(lhs_type == &globals.typedef_u64){
-                                lhs_lit->_u64 >>= rhs_lit->_u8;
+                                lhs_lit->_u64 >>= truncated_value;
                             }
                         }
                         
@@ -7696,7 +7700,7 @@ case NUMBER_KIND_##type:{ \
             }break;
             
             case AST_comma_expression:{
-                assert(!should_skip_comma_expression);
+                assert(context->error || !should_skip_comma_expression);
                 
                 context->in_lhs_expression = false; // @hmm: should we allow (3, a) = 3; probably not
             }break;
@@ -7844,7 +7848,6 @@ case NUMBER_KIND_##type:{ \
                     maybe_load_address_for_array_or_function(context, IR_load_address, &if_true);
                     maybe_insert_cast_from_special_int_to_int(context, &if_true, /*is_lhs*/0);
                     expect_token(context, TOKEN_colon, "Expected ':' in conditional expression.");
-                    if(context->should_exit_statement) return operand;
                     
                     if(!is_true){
                         if_true.ir = (struct ir *)(smm)expression_is_null_pointer_constant(&if_true); // @hack
@@ -9460,7 +9463,7 @@ case TOKEN_##type_name:{                                                 \
             case C_TYPE_double:   specifiers->type = &globals.typedef_f64; break;
             case C_TYPE_float128: specifiers->type = &globals.typedef_f128; break;
             
-#ifdef _WIN32
+#if defined(_WIN32) || defined(FUZZING)
             case (C_TYPE_long | C_TYPE_double): specifiers->type = &globals.typedef_f64; break;
 #else
             case (C_TYPE_long | C_TYPE_double): specifiers->type = &globals.typedef_f80; break;
@@ -9739,7 +9742,7 @@ func struct declaration_list parse_declaration_list(struct context *context, str
             if(specifiers.specifier_flags & SPECIFIER_static)    function->as_decl.flags |= DECLARATION_FLAGS_is_static;
             if(specifiers.specifier_flags & SPECIFIER_selectany) function->as_decl.flags |= DECLARATION_FLAGS_is_selectany;
             if(specifiers.specifier_flags & SPECIFIER_used)      function->as_decl.flags |= DECLARATION_FLAGS_is_used;
-            if(specifiers.specifier_flags & SPECIFIER_unused)      function->as_decl.flags |= DECLARATION_FLAGS_is_unused;
+            if(specifiers.specifier_flags & SPECIFIER_unused)    function->as_decl.flags |= DECLARATION_FLAGS_is_unused;
             
             if(!context->current_scope){
                 function->as_decl.flags |= DECLARATION_FLAGS_is_global;
@@ -10090,7 +10093,7 @@ func struct declaration_list parse_declaration_list(struct context *context, str
             
             if(specifiers.specifier_flags & SPECIFIER_auto){
                 if(!decl->assign_expr){
-                    report_error(context, decl->identifier, "A declaration with 'auto'-typeing must be initialized.");
+                    report_error(context, decl->identifier, "A declaration with 'auto'-typing must be initialized.");
                 }else{
                     decl = register_declaration(context, decl);
                     if(context->should_exit_statement) goto end;
@@ -11824,6 +11827,18 @@ func struct token *parse_declarator(struct context *context, struct declaration_
                 // :Error find a better word for 'outer'.
                 report_error(context, token, "Only the most outer array can be of unknown size. ('char a[][2]' is legal, 'char a[2][]' is not).");
                 return identifier;
+            }
+            
+            if(specifiers->type->flags & TYPE_FLAG_ends_in_array_of_unknown_size){
+                // This is still okay:
+                // 
+                //    struct {
+                //        int a;
+                //        int array[]
+                //    } wut [10];
+                //    
+                // I think this has to be supported.
+                array_type->base.flags |= TYPE_FLAG_ends_in_array_of_unknown_size;
             }
             
             array_type->element_type = specifiers->type;

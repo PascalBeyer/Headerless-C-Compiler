@@ -565,6 +565,10 @@ static u32 eat_escape_from_string_and_return_codepoint(struct context *context, 
                 // Report this as an error.
                 // 
                 report_error(context, token, "Unicode code point escape sequence '\\%c%.*s' must be followed by %s hex characters, but %c is not a hex character.", escaped_character, hex_chars.size, hex_chars.data, size == 4 ? "four" : "eight", hex_chars.data[0]);
+                
+                // Return the other characters to the string. They might be a backslash.
+                to_escape->size += hex_chars.size;
+                to_escape->data -= hex_chars.size;
             }
             
             return (u32)value;
@@ -791,9 +795,10 @@ struct string escape_and_convert_string_array(struct context *context, struct to
                     if(to_escape.data[0] != '\\'){
                         u32 codepoint = utf8_read_codepoint(context, token, &to_escape);
                         
-                        if(0xD800 <= codepoint && codepoint < 0xE000){
+                        if((0xD800 <= codepoint && codepoint < 0xE000) || codepoint >= 0x100000){
                             // invalid unicode range for utf-16... Its fine, noone will ever see this message
                             report_error(context, token, "This contains codepoint 0x%x, which is not encodable in utf-16.", codepoint);
+                            codepoint = 'A';
                         }
                         
                         if(codepoint < 0x10000){
@@ -2207,18 +2212,18 @@ func struct file *load_or_get_source_file_by_absolute_path(struct context *conte
     }else{
 #ifndef _WIN32
         // On linux file_size might not be set yet, because the file iterator does not set it...
+#ifdef FUZZING
+        if(!file_size) file_size = os_load_file_fuzzing(absolute_file_path, 0, 0).size;
+#else
         if(!file_size) file_size = os_load_file(absolute_file_path, 0, 0).size;
+#endif
 #endif
         
         padded_file_size = file_size + pad_size;
         file_buffer = push_uninitialized_data(context->arena, u8, padded_file_size);
         
 #ifdef FUZZING
-        struct os_file os_file = os_load_file_fuzzing(absolute_file_path, file_buffer, padded_file_size);
-        
-        print("-----------------------------------------------\n");
-        print("%.*s\n", os_file.size, os_file.data);
-        print("-----------------------------------------------\n");
+        os_file = os_load_file_fuzzing(absolute_file_path, file_buffer, padded_file_size);
 #else
         os_file = os_load_file(absolute_file_path, file_buffer, padded_file_size);
 #endif
@@ -2248,10 +2253,11 @@ func struct file *load_or_get_source_file_by_absolute_path(struct context *conte
     // Put another newline there, so we don't have to worry about backslashes ruining our fun.
     file_buffer[file_size] = '\n';
     file_buffer[file_size + 1] = '\n';
+    file_buffer[file_size + 2] = '\n'; // e.g: "\
     
     struct string file_contents = {
         .data = os_file.data,
-        .size = os_file.size + 2,
+        .size = os_file.size + 3,
     };
     
     // 
@@ -2269,6 +2275,22 @@ func struct file *load_or_get_source_file_by_absolute_path(struct context *conte
     
     file->contents = file_contents;
     file->tokens = tokenize_raw(context, file_contents);
+    
+    if(file->tokens.size && file->tokens.data[file->tokens.size-1].type == TOKEN_error){
+        struct raw_token error_token = file->tokens.data[file->tokens.size-1];
+        if(error_token.size >= 2){
+            struct string string = create_string(file_contents.data + file_contents.size - error_token.size, 2);
+            if(string_match(string, string("/*"))){
+                struct token token = {
+                    .type = TOKEN_error,
+                    .location_index = file->file_index,
+                    .atom = atom_for_string(string),
+                };
+                
+                report_error(context, &token, "Unterminated block comment.");
+            }
+        }
+    }
     
     end:
     atomic_store(int, file->in_progress, false);

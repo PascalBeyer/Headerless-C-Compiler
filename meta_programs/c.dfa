@@ -267,7 +267,7 @@ mod:
 
 slash:
    "/" -> line-comment
-   "*" -> block-comment
+   "*" -> block-comment, error
    "=" -> default, div_equals, out
    _ -> @default, slash
    
@@ -276,13 +276,13 @@ line-comment:
     _ -> line-comment
     
 block-comment:
-    "*" -> block-comment-star
-    _ -> block-comment
+    "*" -> block-comment-star, error
+    _ -> block-comment, error
 
 block-comment-star:
     "/" -> default, whitespace, out
-    "*" -> block-comment-star
-    _ -> block-comment
+    "*" -> block-comment-star, error
+    _ -> block-comment, error
 
 hash:
     "#" -> default, hashhash, out

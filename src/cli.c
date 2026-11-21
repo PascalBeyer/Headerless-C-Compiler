@@ -220,6 +220,8 @@ enum warning{
     WARNING_preprocessor_warning                          = 47, // The #warning preprocessor directive was used.
     WARNING_sizeof_function                               = 48, // Using sizeof on a function is a GNU extension.
     WARNING_generic_compatible_types                      = 49, // The _Generic has two compatible types in its association list.
+    WARNING_shift_overflow                                = 50, // Shifting by >= to the count of bits.
+    WARNING_negative_shift                                = 51, // Shifting by a negative value.
 };
 
 struct cli_options{
@@ -296,7 +298,7 @@ struct cli_options{
 };
 
 #define WARNING_none 0
-#define WARNING_count 50
+#define WARNING_count 52
 
 static u8 warning_enabled[WARNING_count]; // Later filled in for now.
 
@@ -353,6 +355,8 @@ struct warning_table_entry{
     [8] = {{19, (u8 *)"preprocessorwarning"}, WARNING_preprocessor_warning},
     [33] = {{14, (u8 *)"sizeoffunction"}, WARNING_sizeof_function},
     [11] = {{22, (u8 *)"genericcompatibletypes"}, WARNING_generic_compatible_types},
+    [24] = {{13, (u8 *)"shiftoverflow"}, WARNING_shift_overflow},
+    [22] = {{13, (u8 *)"negativeshift"}, WARNING_negative_shift},
 };
 
 int cli_parse_options(struct cli_options *cli_options, struct memory_arena *arena, int argc, char *argv[]){
@@ -1247,7 +1251,9 @@ int cli_parse_options(struct cli_options *cli_options, struct memory_arena *aren
                                 "preprocessor_warning (47)               | The #warning preprocessor directive was used.\n"
                                 "sizeof_function (48)                    | Using sizeof on a function is a GNU extension.\n"
                                 "generic_compatible_types (49)           | The _Generic has two compatible types in its association list.\n"
-                                , 5177);
+                                "shift_overflow (50)                     | Shifting by >= to the count of bits.\n"
+                                "negative_shift (51)                     | Shifting by a negative value.\n"
+                                , 5328);
                     }
                 }break;
                 invalid_default_case();

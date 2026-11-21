@@ -1,0 +1,5 @@
+// fail
+
+char i(){
+    '\uabc\\'
+}

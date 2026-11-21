@@ -41,7 +41,7 @@ func void report_errors_for_unresolved_sleepers(struct context *context){
     };
     
     // 
-    // Iterate throught the 'sleeper_table' which is a map 'sleeping_on' -> list 'sleeper', 
+    // Iterate through the 'sleeper_table' which is a map 'sleeping_on' -> list 'sleeper', 
     // and construct a graph 'sleeper' -> 'sleeping_on'. 
     // In the below we then only report undeclared identifiers for terminal nodes in this graph.
     //                                                                                -10.08.2020

@@ -167,9 +167,42 @@ struct os_file{
 
 static struct os_virtual_buffer os_reserve_memory(void *desired_base, smm reserve_size);
 static struct os_virtual_buffer os_commit_memory(void *desired_base, smm commit_size);
+
+#ifdef FUZZING
+//
+// 'os_allocate_memory' backs the AST and sleeper tables, which are recreated
+// for every fuzz input. Track these mappings so 'reset_dynamic_memory' can
+// unmap them; otherwise every input leaks its tables and the fuzzer slowly
+// runs out of memory.
+//
+static struct{
+    void *memory;
+    smm size;
+} fuzz_os_allocations[16384];
+static smm fuzz_os_allocation_count;
+
+static void fuzz_os_allocation_forget(void *memory){
+    for(smm index = 0; index < fuzz_os_allocation_count; index++){
+        if(fuzz_os_allocations[index].memory == memory){
+            fuzz_os_allocations[index] = fuzz_os_allocations[--fuzz_os_allocation_count];
+            return;
+        }
+    }
+}
+#endif
+
 static void *                   os_allocate_memory(smm size){
     struct os_virtual_buffer buf = os_reserve_memory(0, size);
     buf = os_commit_memory(buf.memory, buf.reserved);
+    
+#ifdef FUZZING
+    if(buf.memory && fuzz_os_allocation_count < (smm)(sizeof(fuzz_os_allocations) / sizeof(*fuzz_os_allocations))){
+        fuzz_os_allocations[fuzz_os_allocation_count].memory = buf.memory;
+        fuzz_os_allocations[fuzz_os_allocation_count].size = size;
+        fuzz_os_allocation_count += 1;
+    }
+#endif
+    
     return buf.memory;
 }
 
@@ -536,7 +569,11 @@ func s64 to_s64(smm number) { assert(s64_min <=  (number) && (number) <= s64_max
 
 ///////////////////////////////////////////////////////////////
 
-#if defined(__clang__) || defined(__HLC__)
+#if defined(HLC_USE_LIBC)
+#include <string.h>
+#endif
+
+#if (defined(__clang__) || defined(__HLC__)) && !defined(HLC_USE_LIBC)
 
 extern void _mm_pause();
 
@@ -700,13 +737,43 @@ struct memory_arena{
     
     char *out_of_memory_string;
     
+#ifdef FUZZING
+    s32 fuzz_record_index; // index into 'fuzz_arena_records', -1 if not tracked
+#endif
+    
     debug_only(s32 temp_count;)
     debug_only(u64 committed_size;) // should be the same as (end_of_arena - arena_base)
 };
 
+#ifdef FUZZING
+//
+// In-process fuzzing resets the bump allocator between inputs. Keep track of
+// every arena's used range so only the bytes that were actually touched are
+// cleared (much cheaper than unmapping and re-faulting the 1 TB reservation).
+//
+struct fuzz_arena_record{
+    u8 *base;
+    u8 *high_water;
+};
+
+static struct fuzz_arena_record fuzz_arena_records[16384];
+static smm fuzz_arena_record_count;
+
+func void fuzz_arena_record_advance(struct memory_arena *arena){
+    if(arena->fuzz_record_index < 0) return;
+    struct fuzz_arena_record *record = &fuzz_arena_records[arena->fuzz_record_index];
+    if(arena->current > record->high_water) record->high_water = arena->current;
+}
+#endif
+
 func void arena_reset(struct memory_arena *arena){
     memset(arena->base, 0, arena->current - arena->base);
     arena->current = arena->base;
+#ifdef FUZZING
+    if(arena->fuzz_record_index >= 0){
+        fuzz_arena_records[arena->fuzz_record_index].high_water = arena->base;
+    }
+#endif
 }
 
 static u8 *global_dynamic_memory_base;
@@ -739,6 +806,16 @@ func struct memory_arena create_memory_arena(smm size, f32 exp_grow, u32 constan
     ret.exponential_growth_factor = exp_grow;
     ret.constant_grow_amount      = constant_grow;
     
+#ifdef FUZZING
+    ret.fuzz_record_index = -1;
+    if(fuzz_arena_record_count < (smm)array_count(fuzz_arena_records)){
+        s32 index = (s32)fuzz_arena_record_count++;
+        fuzz_arena_records[index].base = base;
+        fuzz_arena_records[index].high_water = base;
+        ret.fuzz_record_index = index;
+    }
+#endif
+    
 #if defined(_Debug)
     ret.committed_size = 0;
     ret.temp_count     = 0;
@@ -746,6 +823,52 @@ func struct memory_arena create_memory_arena(smm size, f32 exp_grow, u32 constan
     
     return ret;
 }
+
+#ifdef FUZZING
+// In-process fuzzing re-enters the compiler for every input. Clear only the
+// bytes that were used by the previous run (the arenas are already mapped);
+// unmapping and re-faulting the reservation is more expensive.
+//
+// A single pathological input can raise RSS by hundreds of megabytes. Since
+// the arenas never shrink, every later input would inherit that high-water
+// mark and eventually hit libFuzzer's RSS limit. Above this threshold, drop
+// the whole reservation instead so the next run starts from fresh pages.
+static const smm fuzz_arena_release_threshold = mega_bytes(512);
+
+func void reset_dynamic_memory(void){
+    for(smm index = fuzz_os_allocation_count - 1; index >= 0; index--){
+        void *memory = fuzz_os_allocations[index].memory;
+        smm size = fuzz_os_allocations[index].size;
+        
+        // Take the entry out of the tracker before freeing it, so the
+        // 'os_free_memory_all' forget-hook does not disturb the iteration.
+        fuzz_os_allocation_count = index;
+        os_free_memory_all(memory, size);
+    }
+    fuzz_os_allocation_count = 0;
+    
+    if(!global_dynamic_memory_base) return;
+    
+    smm total_used = 0;
+    for(smm index = 0; index < fuzz_arena_record_count; index++){
+        struct fuzz_arena_record *record = &fuzz_arena_records[index];
+        if(record->high_water > record->base){
+            smm used = (smm)(record->high_water - record->base);
+            memset(record->base, 0, used);
+            total_used += used;
+        }
+    }
+    fuzz_arena_record_count = 0;
+    
+    if(total_used > fuzz_arena_release_threshold){
+        os_free_memory_all(global_dynamic_memory_base, global_dynamic_memory_size);
+        global_dynamic_memory_base = null;
+        global_dynamic_memory_reserved = 0;
+    }else{
+        global_dynamic_memory_reserved = 0x1000;
+    }
+}
+#endif
 
 #define push_uninitialized_struct(arena, type) ((type *)push_struct_(arena, sizeof(type), alignof(type)))
 #define push_struct(arena, type) ((type*)memset(push_uninitialized_struct(arena, type), 0, sizeof(type)))
@@ -816,6 +939,9 @@ func u8 *push_align(struct memory_arena *arena, u32 alignment){
     
     u8 *ret = arena->current;
     arena->current = (u8 *)align_up((smm)arena->current, alignment);
+#ifdef FUZZING
+    fuzz_arena_record_advance(arena);
+#endif
     return ret;
 }
 
@@ -894,6 +1020,9 @@ func void *push_struct_(struct memory_arena *arena, smm size, smm alignment){
     
     void *ret = arena->current;
     arena->current += size;
+#ifdef FUZZING
+    fuzz_arena_record_advance(arena);
+#endif
     return ret;
 }
 
@@ -1458,11 +1587,17 @@ static u32 print_args_list(char *format, va_list va){
 }
 
 PRINTLIKE static u32 print(char *format, ...){
+    
+#ifndef FUZZING
     va_list va;
     va_start(va, format);
     u32 chars_written = print_args_list(format, va);
     va_end(va);
+    
     return chars_written;
+#else
+    return 0;
+#endif
 }
 
 func struct string string_concatenate(struct memory_arena *arena, struct string s1, struct string s2){

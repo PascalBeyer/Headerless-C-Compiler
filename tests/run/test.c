@@ -56,6 +56,10 @@ static struct contains_a_bitfield globally_initialize_bitfield_variables = {
 unsigned short global_array_of_unknown_size_initialized_with_wide_characters[] = L"Hello";
 
 
+struct {} weird_array_of_empty_structures[10] = { {}, {}, {}, {}, };
+struct {} weird_array_of_unknown_size_of_empty_structures[] = { {}, {}, {}, {}, };
+
+
 int main(){
     assert(sizeof(0)                        == 4); // int
     assert(sizeof(0xffffffff)               == 4); // unsigned int
@@ -1031,6 +1035,11 @@ int main(){
         
         if(u != 0xffffffffffffffff) return 1;
     }
+    
+    
+    struct {} local_weird_array_of_empty_structures[10] = { {}, {}, {}, {}, };
+    struct {} local_weird_array_of_unknown_size_of_empty_structures[] = { {}, {}, {}, {}, };
+    
     
     return 0;
 }

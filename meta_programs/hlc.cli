@@ -751,3 +751,19 @@ This should be an error, but because we currently ignore type qualifiers, associ
 > )
 
 Will produce 1.
+
+-> shift_overflow - Shifting by >= to the count of bits.
+
+Example:
+> s32 a = (1 << 32);
+> s64 b = (1 << 85);
+> u32 c = (1ull << 32);
+> u64 d = (1ull << 85);
+
+-> negative_shift - Shifting by a negative value.
+
+Example:
+> s32 a = (1 << -1);
+> s32 b = (1 << (s32)0x80000000);
+
+

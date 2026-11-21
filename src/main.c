@@ -2568,14 +2568,14 @@ func void evaluate_static_initializer__internal(struct context *context, struct 
                 struct ir *binary_lhs = ir_stack[ir_stack_at-2].ir;
                 
                 struct ir *patch_lhs = 0;
-                smm offset_lhs = 0;
+                u64 offset_lhs = 0;
                 
                 if(ir_stack[ir_stack_at-2].is_address){
                     patch_lhs  = binary_lhs;
                     offset_lhs = ir_stack[ir_stack_at-2].offset;
                 }else{
                     if(binary_lhs->kind == IR_pointer_literal){
-                        offset_lhs += (smm)((struct ir_pointer_literal *)binary_lhs)->pointer;
+                        offset_lhs += (u64)((struct ir_pointer_literal *)binary_lhs)->pointer;
                     }else if(binary_lhs->kind == IR_integer_literal){
                         offset_lhs += integer_literal_to_bytes((struct ir *)binary_lhs);
                     }else{
@@ -2584,14 +2584,14 @@ func void evaluate_static_initializer__internal(struct context *context, struct 
                 }
                 
                 struct ir *patch_rhs = 0;
-                smm offset_rhs = 0;
+                u64 offset_rhs = 0;
                 
                 if(ir_stack[ir_stack_at-1].is_address){
                     patch_rhs  = binary_rhs;
                     offset_rhs = ir_stack[ir_stack_at-1].offset;
                 }else{
                     if(binary_rhs->kind == IR_pointer_literal){
-                        offset_rhs += (smm)((struct ir_pointer_literal *)binary_rhs)->pointer;
+                        offset_rhs += (u64)((struct ir_pointer_literal *)binary_rhs)->pointer;
                     }else if(binary_rhs->kind == IR_integer_literal){
                         offset_rhs += integer_literal_to_bytes((struct ir *)binary_rhs);
                     }else{
@@ -2601,7 +2601,7 @@ func void evaluate_static_initializer__internal(struct context *context, struct 
                 
                 ir_stack_at -= 1;
                 
-                smm offset_in_ir = ir_node->kind == IR_add ? offset_lhs + offset_rhs : offset_lhs - offset_rhs;
+                u64 offset_in_ir = (ir_node->kind == IR_add) ? offset_lhs + offset_rhs : offset_lhs - offset_rhs;
                 
                 if(patch_lhs == patch_rhs){
                     // @note: This includes the case where 'patch_lhs == patch_rhs == null'.
@@ -4945,7 +4945,9 @@ globals.typedef_##postfix = (struct ast_type){                                  
                             "#define _Float32 float\n"
                             "#define _Float64 double\n"
                             
+        #ifndef FUZZING
                             "#include <gcc_builtins.h>\n"
+        #endif
                             );
                     string_list_postfix_no_copy(&predefines, arena, linux_predefines);
                 }

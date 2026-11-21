@@ -5,7 +5,7 @@ arst(
 #if 1
         int z;
 #endif
-);
+)
 
 
 #define IS_ENABLED(x) 1

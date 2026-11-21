@@ -330,6 +330,50 @@ struct os_file os_read_stdin(void){
     return ret;
 }
 
+#ifdef FUZZING
+//
+// In-process fuzzing (libFuzzer) feeds the source through this hook instead of
+// the Windows exported buffer used by the old external fuzzer.
+//
+u8 *fuzz_me_buffer;
+smm fuzz_me_size;
+static b32 fuzz_me_buffer_consumed;
+
+void fuzz_set_input(const void *data, smm size){
+    fuzz_me_buffer = (u8 *)data;
+    fuzz_me_size = size;
+    fuzz_me_buffer_consumed = false;
+}
+
+static b32 fuzz_path_is_main_file(char *file_name){
+    char *base = file_name;
+    for(char *at = file_name; *at; at++){
+        if(*at == '/' || *at == '\\') base = at + 1;
+    }
+    return string_match(string_from_cstring(base), string("fuzz.c"));
+}
+
+static struct os_file os_load_file_fuzzing(char *file_name, void *buffer, smm buffer_size){
+    struct os_file result = {.data = buffer, .size = 0};
+    
+    // Only the main source file comes from the fuzzer. Includes (for example
+    // HLC's implicit 'gcc_builtins.h') are read normally.
+    if(!fuzz_path_is_main_file(file_name)) return os_load_file(file_name, buffer, buffer_size);
+    
+    if(fuzz_me_buffer_consumed) return result;
+    
+    result.size = fuzz_me_size;
+    if(!buffer_size) return result; // just say the file does always exist
+    
+    assert(buffer_size >= result.size);
+    memcpy(buffer, fuzz_me_buffer, result.size);
+    fuzz_me_buffer_consumed = true;
+    result.memory = buffer;
+    
+    return result;
+}
+#endif
+
 b32 os_write_file(char *file_name, void *buffer, smm buffer_size){
     
     // int open(const char *pathname, int flags, mode_t mode);
