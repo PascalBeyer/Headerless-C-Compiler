@@ -3107,7 +3107,9 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
                 for_ast_list(function->static_variables){
                     struct ast_declaration *static_declaration = (struct ast_declaration *)it->value;
                     
-                    if(static_declaration->assign_expr){
+                    if(static_declaration->flags & DECLARATION_FLAGS_is_thread_local){
+                        ast_list_append(&tls_declarations, scratch, &static_declaration->kind);
+                    }else if(static_declaration->assign_expr){
                         ast_list_append(&initialized_declarations, scratch, &static_declaration->kind);
                     }else{
                         ast_list_append(&uninitialized_declarations, scratch, &static_declaration->kind);
