@@ -3073,6 +3073,7 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
     struct ast_list initialized_declarations = zero_struct;
     struct ast_list uninitialized_declarations = zero_struct;
     struct ast_list tls_declarations           = zero_struct;
+    struct ast_list aliases                    = zero_struct;
     
     for(struct compilation_unit *compilation_unit = &globals.hacky_global_compilation_unit; compilation_unit; compilation_unit = compilation_unit->next){
         
@@ -3090,6 +3091,11 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
                 if(!(function->as_decl.flags & DECLARATION_FLAGS_is_reachable_from_entry)) continue;
                 if(function->as_decl.flags & DECLARATION_FLAGS_is_intrinsic) continue;
                 if(function->type->flags & FUNCTION_TYPE_FLAGS_is_inline_asm) continue;
+                
+                if(function->as_decl.flags & DECLARATION_FLAGS_is_alias){
+                    ast_list_append(&aliases, scratch, &function->kind);
+                    continue;
+                }
                 
                 if(!function->scope){
                     ast_list_append(&external_functions, scratch, &function->kind);
@@ -3112,6 +3118,11 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
                 if(!(decl->flags & DECLARATION_FLAGS_is_reachable_from_entry)) continue;
                 
                 assert(!(decl->flags & DECLARATION_FLAGS_is_local_persist));
+                
+                if(decl->flags & DECLARATION_FLAGS_is_alias){
+                    ast_list_append(&aliases, scratch, &decl->kind);
+                    continue;
+                }
                 
                 if(decl->flags & DECLARATION_FLAGS_is_thread_local){
                     if(decl->flags & (DECLARATION_FLAGS_is_extern | DECLARATION_FLAGS_is_dllimport)){
@@ -3576,6 +3587,18 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
     }
     
     // 
+    // Aliases do not have storage; they refer to the declaration they alias,
+    // whose address is known now that all sections have been laid out.
+    // 
+    for_ast_list(aliases){
+        struct ast_declaration *alias = (struct ast_declaration *)it->value;
+        struct ast_declaration *referenced = alias->referenced_declarations.first->declaration;
+        
+        alias->relative_virtual_address = referenced->relative_virtual_address;
+        alias->memory_location = referenced->memory_location;
+    }
+    
+    // 
     // .init_array
     // 
     
@@ -3688,6 +3711,33 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
         symbol_count += 1;
     }
     
+    // Local aliases, like all local symbols, precede the global ones.
+    for_ast_list(aliases){
+        struct ast_declaration *alias = (struct ast_declaration *)it->value;
+        
+        if(!(alias->flags & DECLARATION_FLAGS_is_static)) continue;
+        
+        u8 type;
+        u64 size = 0;
+        
+        if(alias->kind == IR_function){
+            type = STT_FUNC;
+        }else{
+            type = (alias->flags & DECLARATION_FLAGS_is_thread_local) ? STT_TLS : STT_OBJECT;
+            size = (u64)get_declaration_size(alias);
+        }
+        
+        // 
+        // The target's section, value, size and type are copied in a second pass,
+        // once every symbol has been assigned its final index. Until then the alias
+        // is emitted as undefined.
+        // 
+        alias->symbol_table_index = symbol_count;
+        push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, alias, symbol_count), STB_LOCAL, type, SHN_UNDEF, 0, size);
+        
+        symbol_count += 1;
+    }
+    
     u32 first_non_local_symbol = symbol_count;
     
     // 
@@ -3734,6 +3784,28 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
         
         decl->symbol_table_index = symbol_count;
         push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, decl, symbol_count), STB_GLOBAL, STT_TLS, (u16)tdata_section_index, (u64)decl->relative_virtual_address, (u64)get_declaration_size(decl));
+    
+    // Global aliases point at definitions that have all been assigned an index.
+    for_ast_list(aliases){
+        struct ast_declaration *alias = (struct ast_declaration *)it->value;
+        
+        if(alias->flags & DECLARATION_FLAGS_is_static) continue;
+        
+        u8 type;
+        u64 size = 0;
+        
+        if(alias->kind == IR_function){
+            type = STT_FUNC;
+        }else{
+            type = (alias->flags & DECLARATION_FLAGS_is_thread_local) ? STT_TLS : STT_OBJECT;
+            size = (u64)get_declaration_size(alias);
+        }
+        
+        u8 binding = (alias->flags & DECLARATION_FLAGS_is_weak) ? STB_WEAK : STB_GLOBAL;
+        
+        alias->symbol_table_index = symbol_count;
+        push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, alias, symbol_count), binding, type, SHN_UNDEF, 0, size);
+        
         symbol_count += 1;
     }
     
@@ -3757,6 +3829,24 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
         decl->symbol_table_index = symbol_count;
         push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, decl, symbol_count), STB_GLOBAL, symbol_type, SHN_UNDEF, 0, (u64)get_declaration_size(decl));
         symbol_count += 1;
+    }
+    
+    // 
+    // Now that every definition and undefined symbol has an index, give the
+    // aliases the type and location of the symbol they refer to.
+    // 
+    for_ast_list(aliases){
+        struct ast_declaration *alias = (struct ast_declaration *)it->value;
+        struct ast_declaration *target = alias->referenced_declarations.first->declaration;
+        
+        struct elf_symbol *alias_symbol  = (struct elf_symbol *)symtab_section_start + alias->symbol_table_index;
+        struct elf_symbol *target_symbol = (struct elf_symbol *)symtab_section_start + target->symbol_table_index;
+        
+        // Keep the alias's name and binding, but take the target's type and location.
+        alias_symbol->info          = (u8)((alias_symbol->info & 0xf0) | (target_symbol->info & 0x0f));
+        alias_symbol->section_index = target_symbol->section_index;
+        alias_symbol->value         = target_symbol->value;
+        alias_symbol->size          = target_symbol->size;
     }
     
     u64 symtab_section_size = (u64)(arena_current(arena) - symtab_section_start);

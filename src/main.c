@@ -4147,7 +4147,7 @@ void resolve_used_alias_declaration(struct context *context, struct ast_declarat
     struct declaration_reference_node *node = push_struct(context->arena, struct declaration_reference_node);
     node->token = initial_declaration->identifier;
     
-    do{
+    while(1){
         // The previous alias was used.
         previous_target->flags |= DECLARATION_FLAGS_is_reachable_from_entry;
         previous_target->referenced_declarations.first = node;
@@ -4163,14 +4163,22 @@ void resolve_used_alias_declaration(struct context *context, struct ast_declarat
         
         if(!types_are_equal(target->type, previous_target->type)){
             // @Hmm: We are in a giant error report.
-            report_error(context, previous_target->identifier, "Declaration has alias '%.*s' with mismatching type.", alias_target.size, alias_target.data);
+            report_error(context, previous_target->identifier, "Declaration has __attribute__((alias(\"%.*s\")))  with mismatching type.", alias_target.size, alias_target.data);
             report_error(context, target->identifier, "... Here is the alias-declaration.");
             target = null;
             break;
         }
         
+        if(!(target->flags & DECLARATION_FLAGS_is_alias)){
+            if(!(target->assign_expr || (target->kind == IR_declaration && !(target->flags & (DECLARATION_FLAGS_is_extern | DECLARATION_FLAGS_is_dllimport))))){
+                report_error(context, previous_target->identifier, "__attribute__((alias(\"%.*s\"))) target must be defined in this translation unit.", alias_target.size, alias_target.data);
+                report_error(context, target->identifier, "... Here is the undefined target declaration.");
+            }
+            break;
+        }
+        
         previous_target = target;
-    }while(target->flags & DECLARATION_FLAGS_is_alias);
+    }
     
     node->declaration = target;
 }
