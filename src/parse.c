@@ -4322,7 +4322,14 @@ func void punt_compound_assignment(struct context *context, struct expr *lhs, st
     
     struct expr dup_expr = {.ir = dup, site, lhs->resolved_type, lhs->defined_type};
     
-    maybe_insert_arithmetic_conversion_casts(context, &dup_expr, rhs);
+    if(ast_kind == AST_left_shift_assignment || ast_kind == AST_right_shift_assignment){
+        // "The integer promotions are performed on each of the operands."
+        maybe_insert_integer_promotion_cast(context, AST_cast_lhs, &dup_expr);
+        maybe_insert_integer_promotion_cast(context, AST_cast, rhs);
+        push_cast(context, AST_cast, &globals.typedef_u8, null, rhs); // @hmm: we require op->rhs->size == 1...
+    }else{
+        maybe_insert_arithmetic_conversion_casts(context, &dup_expr, rhs);
+    }
     
     enum ir_kind op_ir_kind;
     switch(ast_kind){
