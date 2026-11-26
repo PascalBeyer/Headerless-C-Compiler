@@ -2568,7 +2568,7 @@ func s64 static_if_evaluate(struct context *context){
                 case NUMBER_KIND_int:
                 case NUMBER_KIND_long:
                 case NUMBER_KIND_long_long:{
-                    if(value < max_s64) break;
+                    if(value <= max_s64) break;
                     report_warning(context, WARNING_integer_literal_too_large_to_be_signed, test, "Integer literal exceeds the maximum value representable as a signed integer and is interpreted as unsigned.");
                     is_unsigned = 1;
                 }break;
@@ -2813,6 +2813,10 @@ func s64 static_if_evaluate(struct context *context){
                     report_error(context, get_current_token_for_error_report(context), "Divide by zero."); // @cleanup: More context if identifier was undefined.
                     return 0;
                 }
+                if(!is_unsigned && current->value == s64_min && value == -1){
+                    report_error(context, get_current_token_for_error_report(context), "Invalid signed divide 'LLONG_MIN/(-1)'.");
+                    return 0;
+                }
                 value = is_unsigned ? ((u64)current->value / (u64)value) : ((s64)current->value / (s64)value);
             }break;
             
@@ -2820,6 +2824,10 @@ func s64 static_if_evaluate(struct context *context){
                 is_unsigned |= current->is_unsigned;
                 if(value == 0){
                     report_error(context, get_current_token_for_error_report(context), "Mod with zero."); // @cleanup: More context if identifier was undefined.
+                    return 0;
+                }
+                if(!is_unsigned && current->value == s64_min && value == -1){
+                    report_error(context, get_current_token_for_error_report(context), "Invalid signed modulo 'LLONG_MIN%%(-1)'.");
                     return 0;
                 }
                 value = is_unsigned ? ((u64)current->value % (u64)value) : ((s64)current->value % (s64)value);
