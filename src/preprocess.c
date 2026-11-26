@@ -3284,7 +3284,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                 if(raw_token->type == TOKEN_closed_paren){
                     define_parsing_paren_depth -= 1;
                     
-                    if(define_parsing_stack_size && define_parsing_paren_depth == define_parsing_stack[define_parsing_stack_size-1].paren_depth){
+                    if(define_parsing_stack_size > define_parsing_stack_bottom && define_parsing_paren_depth == define_parsing_stack[define_parsing_stack_size-1].paren_depth){
                         struct define_parsing_stack *node = &define_parsing_stack[--define_parsing_stack_size];
                         
                         define_to_expand = node->define;
@@ -3438,7 +3438,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             if(token->type == TOKEN_closed_paren){
                                 define_parsing_paren_depth -= 1;
                                 
-                                if(define_parsing_stack_size && define_parsing_paren_depth == define_parsing_stack[define_parsing_stack_size-1].paren_depth){
+                                if(define_parsing_stack_size > define_parsing_stack_bottom && define_parsing_paren_depth == define_parsing_stack[define_parsing_stack_size-1].paren_depth){
                                     struct define_parsing_stack *node = &define_parsing_stack[--define_parsing_stack_size];
                                     
                                     define = node->define;
