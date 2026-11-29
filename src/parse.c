@@ -4499,8 +4499,7 @@ func struct expr parse_expression(struct context *context, b32 should_skip_comma
                 memset(&context->statement_expression_return, 0, sizeof(context->statement_expression_return));
                 
                 if(!operand.ir){
-                    push_s32_literal(context, 0, open_paren);
-                    operand.ir = push_ir(context, IR_nop); // @note: little bit paranoid about it ignoring the void, if its an integer literal.
+                    operand.ir = push_ir(context, IR_push_invalid);
                     operand.resolved_type = &globals.typedef_void;
                     operand.defined_type = null;
                     operand.token = open_paren;
@@ -5410,6 +5409,9 @@ case NUMBER_KIND_##type:{ \
         }break;
         
         default:{
+            assert(context->ast_stack_at >= ast_stack_before);
+            context->ast_stack_at = ast_stack_before;
+            
             report_syntax_error(context, get_current_token_for_error_report(context), "Unexpected token in expression.");
             return invalid_ast(context);
         }break;

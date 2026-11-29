@@ -156,6 +156,7 @@ enum ir_kind{
     IR_right_shift_assignment,
     
     IR_nop,
+    IR_push_invalid,
     IR_embed,
     IR_initializer,
     IR_range_initializer,
