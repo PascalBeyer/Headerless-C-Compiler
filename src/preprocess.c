@@ -134,7 +134,6 @@ func void push_to_token_stack(struct context *context, struct token_array tokens
         context->token_stack.capacity = new_capacity;
     }
     
-    
     u64 index = context->token_stack.size++;
     struct token_stack_node *new_node = &context->token_stack.nodes[index];
     new_node->tokens = tokens;
@@ -3386,10 +3385,27 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             if(define_parsing_stack_size == define_parsing_stack_bottom && token->type == TOKEN_whitespace) continue;
                             
                             if(token->type == TOKEN_identifier){
-                                if(define_parsing_stack_size == define_parsing_stack_bottom){
-                                    define = lookup_define(context, token->atom);
-                                    if(define && !define->is_disabled){
-                                        
+                                // 
+                                // Unfortunally, even if we will never expand the define (define_parsing_stack_size != define_parsing_stack_bottom),
+                                // we still have to look it up. This is because it may have been fully expanded:
+                                // 
+                                //    #define M(a) 1
+                                //    #define A M(A
+                                //    A)
+                                //    
+                                //    A) -> M(A) -> 1
+                                //            ^Fully expanded. Therefore, it does not get expanded in the argument array.
+                                //            
+                                // In the future, the better soulution might be to expand the arguments as part of the rescanning
+                                // and simply also collect the un-expanded arguments.
+                                //                                                                - 29.11.2026
+                                // 
+                                
+                                define = lookup_define(context, token->atom);
+                                if(define){
+                                    if(define->is_disabled){
+                                        token->type = TOKEN_identifier_dont_expand_because_it_comes_from_a_fully_expanded_macro;
+                                    }else if(define_parsing_stack_size == define_parsing_stack_bottom){
                                         if(define->is_function_like){
                                             // Handle the define, if there is a ')' only after we have found it.
                                             got_function_like_define = define;
@@ -3400,7 +3416,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                                             break;
                                         }
                                     }
-                                }   
+                                }
                             }
                             
                             struct token *out_token = push_uninitialized_struct(&context->emit_arena, struct token);
