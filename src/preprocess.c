@@ -3551,7 +3551,6 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
             // the current block, in which case, in the end, we search for the next directive
             // and re-enter directive handling. But, we currently use continue to continue the outer loop...
             // 
-            loop_and_retry_the_next_directive_because_we_are_in_a_disabled_static_if:;
             
             got_newline = false; // Directives do not eat their newlines, this also needs to be here for 'postponed_directives'.
             
@@ -4727,28 +4726,37 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                 // 
                 // If we are in a disabled static if, we search for a newline into hash.
                 // 
+                
                 while(true){
-                    // no need to expand the token, if we are in a '#if 0' block.
-                    // @cleanup: put a better loop in here...
-                    struct token token = next_token_raw(context);
+                    struct include_stack_node *include_stack_node = &context->include_stack.nodes[context->include_stack.size-1];
+                    struct raw_token_array tokens = include_stack_node->tokens;
                     
-                    if(got_newline && token.type == TOKEN_hash) break;
+                    smm offset = include_stack_node->offset;
                     
-                    if(token.type == TOKEN_invalid){
-                        end_counter(context, static_if_skip);
-                        goto double_break;
-                    }
-                    
-                    if(token.type != TOKEN_whitespace){
-                        if(token.type == TOKEN_newline){
+                    for(smm token_index = include_stack_node->at; token_index < tokens.size; offset += tokens.data[token_index].size, token_index++){
+                        struct raw_token *raw_token = &tokens.data[token_index];
+                        
+                        if(raw_token->type == TOKEN_hash && got_newline){
+                            include_stack_node->at = token_index + 1;
+                            include_stack_node->offset = offset + raw_token->size;
+                            
+                            goto handle_directive;
+                        }
+                        
+                        if(raw_token->type == TOKEN_whitespace) continue;
+                        if(raw_token->type == TOKEN_newline){
                             got_newline = true;
                         }else{
                             got_newline = false;
                         }
                     }
+                    
+                    context->include_stack.size -= 1;
+                    
+                    if(context->include_stack.size == 0){
+                        goto double_break;
+                    }
                 }
-                
-                goto loop_and_retry_the_next_directive_because_we_are_in_a_disabled_static_if;
             }
         }
     }
