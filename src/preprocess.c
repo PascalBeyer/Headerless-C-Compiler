@@ -111,8 +111,13 @@ struct define_node{
     // 
     // Builtin defines:
     u32 builtin_define_type : 4;
+    s32 define_generation;
     
-    struct define_argument_list arguments;
+    union{
+        struct define_argument_list arguments; // function-like defines.
+        struct token_array cached_expanded_tokens;
+    };
+    
     smm stringify_count; // The amount of arguments that have to be stringified when evaluating the define.
     
     struct replacement_list{
@@ -3320,6 +3325,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                 
                 if(define_to_expand){
                     skip_copy_out_for_object_like_define:;
+                    
                     got_function_like_define = 0;
                     got_function_like_define_this_token = 0;
                     
@@ -3327,6 +3333,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                     
                     dynarray_maybe_grow(struct macro_expansion_record, context->arena, current_compilation_unit->macro_expansion_records, current_compilation_unit->amount_of_macro_expansion_records, macro_expansion_record_capacity);
                     u64 macro_expansion_record_index = current_compilation_unit->amount_of_macro_expansion_records++;
+                    u32 macro_expansion_index = (u32)(0x80000000 | macro_expansion_record_index); // @cleanup: Bounds-check?
                     
                     // 
                     // @cleanup: Currently, for a function-like define, the macro-expansion-record points to the ending ')'.
@@ -3339,11 +3346,26 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                     
                     struct macro_expansion_record *macro_expansion_record = &current_compilation_unit->macro_expansion_records[macro_expansion_record_index];
                     macro_expansion_record->file_index = include_file->file_index;
-                    macro_expansion_record->macro_expansion_index = (u32)(0x80000000 | macro_expansion_record_index); // @cleanup: Bounds-check?
+                    macro_expansion_record->macro_expansion_index = macro_expansion_index;
                     macro_expansion_record->expanded_token = include_file->contents.data + offset;
                     macro_expansion_record->defined_token  = define->name.data;
                     
-                    context->rescan_macro_expansion_index = macro_expansion_record->macro_expansion_index;
+                    if(!define->is_function_like){
+                        if(define->define_generation == context->define_generation){
+                            struct token *out = push_uninitialized_data(&context->emit_arena, struct token, define->cached_expanded_tokens.size);
+                            memcpy(out, define->cached_expanded_tokens.data, define->cached_expanded_tokens.size * sizeof(*out));
+                            for(s64 index = 0; index < define->cached_expanded_tokens.size; index++){
+                                out[index].location_index = macro_expansion_index;
+                            }
+                            continue;
+                        }else{
+                            define->cached_expanded_tokens.data = push_uninitialized_data(&context->emit_arena, struct token, 0);
+                        }
+                    }
+                    
+                    u32 dont_cache = 0;
+                    
+                    context->rescan_macro_expansion_index = macro_expansion_index;
                     
                     struct token *token = &define_token;
                     
@@ -3413,6 +3435,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                                         }else{
                                             define_token = *token;
                                             // Handle the define immediately.
+                                            dont_cache |= define->is_builtin;
                                             break;
                                         }
                                     }
@@ -3421,7 +3444,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             
                             struct token *out_token = push_uninitialized_struct(&context->emit_arena, struct token);
                             out_token->type = token->type;
-                            out_token->location_index = macro_expansion_record->macro_expansion_index; // @cleanup: For argument tokens we could do better than this.
+                            out_token->location_index = macro_expansion_index; // @cleanup: For argument tokens we could do better than this.
                             out_token->atom = token->atom;
                             
                             if(define_parsing_stack_size == define_parsing_stack_bottom){
@@ -3500,6 +3523,11 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                     }
                     
                     context->rescan_macro_expansion_index = 0;
+                    
+                    if(!dont_cache && !define_to_expand->is_function_like && !got_function_like_define && define_parsing_stack_size == define_parsing_stack_bottom && !have_postponed_directive){
+                        define_to_expand->cached_expanded_tokens.size = push_uninitialized_data(&context->emit_arena, struct token, 0) - define_to_expand->cached_expanded_tokens.data;
+                        define_to_expand->define_generation = context->define_generation;
+                    }
                     
                     continue;
                 }
@@ -3794,6 +3822,8 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                 }break;
                 
                 case DIRECTIVE_define:{
+                    context->define_generation++;
+                    
                     begin_counter(context, define_parsing);
                     
                     eat_whitespace_and_comments_raw(context);
@@ -4057,6 +4087,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         new_node->is_function_like   = is_function_like;
                         new_node->is_varargs         = is_varargs;
                         new_node->token_stack_node_count = token_stack_node_count;
+                        new_node->define_generation = -1;
                         
                         register_define(context, new_node);
                     }else{
@@ -4191,12 +4222,15 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             redecl->is_function_like   = is_function_like;
                             redecl->is_varargs         = is_varargs;
                             redecl->token_stack_node_count = token_stack_node_count;
+                            redecl->define_generation = -1;
                         }
                     }
                     
                     end_counter(context, define_parsing);
                 }break;
                 case DIRECTIVE_undef:{
+                    context->define_generation++;
+                    
                     eat_whitespace_and_comments_raw(context);
                     if(!peek_token_raw(context, TOKEN_identifier)){
                         report_error(context, &directive, "Expected an identifier after '#undef'.");
@@ -4212,7 +4246,6 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                     }else{
                         report_warning(context, WARNING_undef_on_undefined, &undef_token, "'#undef' on undefined identifier.");
                     }
-                    
                 }break;
                 
                 case DIRECTIVE_embed:
