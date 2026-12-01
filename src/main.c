@@ -835,6 +835,7 @@ struct context{
     b32 in_static_if_condition; // used to not process defined as a macro outside of a #if condition.
     
     u32 rescan_macro_expansion_index;
+    s32 define_generation;
     
     u64 counter_define_value;
     
