@@ -4105,7 +4105,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         //        linear arrays for 'replacement_lists', but this should be fine.
                         //                                                        -09.11.2020
                         
-                        struct define_replacement_node *decl_list = replacement_list.first;
+                        struct define_replacement_node *decl_list   = replacement_list.first;
                         struct define_replacement_node *redecl_list = redecl->replacement_list.first;
                         
                         b32 defines_are_equivalent = true;
@@ -4180,7 +4180,9 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         //  definition is a function-like macro definition that has the same number and
                         //  spelling of parameters, and the two replacement lists are identical."
                         
-                        if(!sll_is_empty(redecl->arguments) || !sll_is_empty(arguments)){
+                        defines_are_equivalent = defines_are_equivalent && (redecl->is_function_like == (u32)is_function_like);
+                        
+                        if(defines_are_equivalent && is_function_like && (!sll_is_empty(redecl->arguments) || !sll_is_empty(arguments))){
                             // function like macros
                             
                             struct define_argument *redecl_it = redecl->arguments.first;
@@ -4199,8 +4201,6 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                                 assert(redecl->arguments.count == arguments.count);
                             }
                         }
-                        
-                        defines_are_equivalent = defines_are_equivalent && (redecl->is_function_like == (u32)is_function_like);
                         
                         if(!defines_are_equivalent){
                             begin_error_report(context);
