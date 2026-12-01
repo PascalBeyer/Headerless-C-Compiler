@@ -4140,7 +4140,7 @@ func struct string makefile_quote(struct memory_arena *arena, struct string targ
     return (struct string){.data = quoted, .size = size};
 }
 
-void resolve_used_alias_declaration(struct context *context, struct ast_declaration *initial_declaration){
+int resolve_used_alias_declaration(struct context *context, struct ast_declaration *initial_declaration){
     struct ast_declaration *previous_target = initial_declaration;
     struct ast_declaration *target = null;
     
@@ -4157,7 +4157,7 @@ void resolve_used_alias_declaration(struct context *context, struct ast_declarat
         target = lookup_declaration(/*global scope*/null, previous_target->compilation_unit, alias_target);
         if(!target){
             // :Error this should have a better token.
-            report_error(context, previous_target->identifier, "Declaration hat __attribute__((alias(\"%.*s\"))), but '%.*s' was never defined.", alias_target.size, alias_target.data);
+            report_error(context, previous_target->identifier, "Declaration hat __attribute__((alias(\"%.*s\"))), but '%.*s' was never defined.", alias_target.size, alias_target.data, alias_target.size, alias_target.data);
             break;
         }
         
@@ -4181,6 +4181,8 @@ void resolve_used_alias_declaration(struct context *context, struct ast_declarat
     }
     
     node->declaration = target;
+    
+    return target != null;
 }
 
 int main(int argc, char *argv[]){
@@ -6580,7 +6582,8 @@ globals.typedef_##postfix = (struct ast_type){                                  
         }
         
         if(initial_declaration->flags & DECLARATION_FLAGS_is_alias){
-            resolve_used_alias_declaration(context, initial_declaration);
+            int success = resolve_used_alias_declaration(context, initial_declaration);
+            if(!success) break;
         }
         
         // If this declaration does not reference any other declarations we are done.
@@ -6615,7 +6618,8 @@ globals.typedef_##postfix = (struct ast_type){                                  
                     declaration->flags |= DECLARATION_FLAGS_is_reachable_from_entry;
                     
                     if(declaration->flags & DECLARATION_FLAGS_is_alias){
-                        resolve_used_alias_declaration(context, declaration);
+                        int success = resolve_used_alias_declaration(context, declaration);
+                        if(!success) break;
                     }else if(declaration->kind == IR_function){
                         // 
                         // If the declaration is a defined function, queue it up.
