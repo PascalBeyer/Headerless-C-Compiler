@@ -2791,15 +2791,15 @@ func s64 static_if_evaluate(struct context *context){
         switch(current->operation){
             case STATIC_IF_EVALUATE_logical_not: value = !value; break;
             case STATIC_IF_EVALUATE_bitwise_not: value = ~value; break;
-            case STATIC_IF_EVALUATE_unary_minus: value = -(s64)value; break; // @cleanup: warning?
+            case STATIC_IF_EVALUATE_unary_minus: value =  0 - (s64)value; break; // @cleanup: warning?
             
             case STATIC_IF_EVALUATE_left_shift:{
                 is_unsigned |= current->is_unsigned;
-                value = is_unsigned ? ((u64)current->value << (u64)value) : ((s64)current->value << (s64)value);
+                value = is_unsigned ? ((u64)current->value << (u64)(value & 63)) : ((s64)current->value << (s64)(value  & 63));
             }break;
             case STATIC_IF_EVALUATE_right_shift:{
                 is_unsigned |= current->is_unsigned;
-                value = is_unsigned ? ((u64)current->value >> (u64)value) : ((s64)current->value >> (s64)value);
+                value = is_unsigned ? ((u64)current->value >> (u64)(value & 63)) : ((s64)current->value >> (s64)(value & 63));
             }break;
             
             case STATIC_IF_EVALUATE_and: is_unsigned |= current->is_unsigned; value = current->value & value; break;
