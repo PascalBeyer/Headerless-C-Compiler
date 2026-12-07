@@ -5210,7 +5210,7 @@ globals.typedef_##postfix = (struct ast_type){                                  
                 struct keyword_table_entry *table = push_data(arena, struct keyword_table_entry, size);
                 b32 should_continue = false;
                 for(u32 i = 0; i < array_count(keywords); i++){
-                    u32 hash = (u32)string_djb2_hash(keywords[i]);
+                    u32 hash = (u32)atom_hash(keywords[i]); // @cleanup: This technically goes out of bounds on a global. In the future this should be preprocessed anyway.
                     if(table[hash & (size - 1)].keyword.data){
                         end_temporary_memory(temp);
                         should_continue = true;
@@ -5243,7 +5243,7 @@ globals.typedef_##postfix = (struct ast_type){                                  
                 struct directive_table_entry *table = push_data(arena, struct directive_table_entry, size);
                 b32 should_continue = false;
                 for(u32 i = 0; i < array_count(directives); i++){
-                    u32 hash = (u32)string_djb2_hash(directives[i]);
+                    u32 hash = (u32)atom_hash(directives[i]); // @cleanup: This technically goes out of bounds on a global. In the future this should be preprocessed anyway.
                     if(table[hash & (size - 1)].directive.data){
                         end_temporary_memory(temp);
                         should_continue = true;

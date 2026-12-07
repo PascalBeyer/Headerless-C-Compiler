@@ -337,7 +337,7 @@ struct atom atom_for_string(struct string string){
     return (struct atom){
         .data = string.data, 
         .size = (u32)string.size, 
-        .string_hash = (u32)string_djb2_hash(string),
+        .string_hash = (u32)atom_hash(string),
     };
 }
 

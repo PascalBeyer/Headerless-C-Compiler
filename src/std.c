@@ -1532,6 +1532,29 @@ func u64 string_djb2_hash(struct string str){
     return hash;
 }
 
+// Assumes you can go 7 bytes out of bounds.
+func u64 string_crc_hash(struct string string){
+    const u8 *data = string.data;
+    u64 length = (u64)string.size;
+    u64 original_length = length;
+    
+    u64 crc = 0;
+    while(length >= 8){
+        crc = _mm_crc32_u64(crc, *(u64 *)data);
+        data   += 8;
+        length -= 8;
+    }
+    
+    if(length != 0){
+        u64 value = *(u64 *)data;
+        value &= (1ull << (length * 8))-1;
+        crc = _mm_crc32_u64(crc, value);
+    }
+    
+    return crc ^ original_length;
+}
+#define atom_hash string_crc_hash
+
 #define STB_SPRINTF_IMPLEMENTATION
 #define STB_SPRINTF_STATIC
 #define STB_SPRINTF_DECORATE(name) name

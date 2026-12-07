@@ -278,7 +278,7 @@ func struct token get_current_token_raw(struct context *context){
         };
         
         if(ret.type == TOKEN_identifier){
-            ret.string_hash = (u32)string_djb2_hash((struct string){.data = ret.data, .size = (u32)ret.size});
+            ret.string_hash = (u32)atom_hash((struct string){.data = ret.data, .size = (u32)ret.size});
         }
         
         return ret;
@@ -2050,7 +2050,7 @@ func struct token *expand_define(struct context *context, struct token *token_to
                     tokens.data[index].size = raw_tokens.data[index].size;
                     
                     if(tokens.data[index].type == TOKEN_identifier){
-                        tokens.data[index].string_hash = (u32)string_djb2_hash(token_get_string(&tokens.data[index]));
+                        tokens.data[index].string_hash = (u32)atom_hash(token_get_string(&tokens.data[index]));
                     }
                 }
                 
