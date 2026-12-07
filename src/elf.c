@@ -3786,6 +3786,8 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
         
         decl->symbol_table_index = symbol_count;
         push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, decl, symbol_count), STB_GLOBAL, STT_TLS, (u16)tdata_section_index, (u64)decl->relative_virtual_address, (u64)get_declaration_size(decl));
+        symbol_count += 1;
+    }
     
     // Global aliases point at definitions that have all been assigned an index.
     for_ast_list(aliases){
