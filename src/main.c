@@ -788,7 +788,13 @@ struct context{
     struct thread_info *thread_info;
     
     struct{
-        struct define_list *lists;
+        struct define_slot{
+            u32 hash;
+            u32 node_index_plus_1; // 0 marks an empty slot
+        } *slots;
+        struct define_node **nodes;
+        u64 nodes_amount;
+        u64 nodes_capacity;
         u64 mask;
         u64 amount;
         u64 capacity;
@@ -3004,68 +3010,67 @@ func void worker_preprocess_file(struct context *context, struct work_queue_entr
         if(globals.cli_options.dM){
             char *preprocessed_file_start = (char *)arena_current(&context->scratch);
             
-            for(u64 slot_index = 0; slot_index < context->define_table.capacity; slot_index++){
-                for(struct define_node *node = context->define_table.lists[slot_index].first; node; node = node->next){
-                    if(node->builtin_define_type) continue;
-                    
-                    push_format_string(&context->scratch, "#define %.*s", node->name.size, node->name.data);
-                    context->scratch.current -= 1; // @hack: remove the zero-terminator.
-                    
-                    if(node->is_function_like){
-                        *push_uninitialized_struct(&context->scratch, char) = '(';
-                        if(node->arguments.first == null){
-                            *push_uninitialized_struct(&context->scratch, char) = ')';
-                            *push_uninitialized_struct(&context->scratch, char) = ' ';
-                        }else{
-                            for(struct define_argument *argument = node->arguments.first; argument; argument = argument->next){
-                                if(argument->next){
-                                    push_format_string(&context->scratch, "%.*s, ", argument->argument.size, argument->argument.data);
+            for(u64 node_index = 0; node_index < context->define_table.nodes_amount; node_index++){
+                struct define_node *node = context->define_table.nodes[node_index];
+                if(node->builtin_define_type) continue;
+                
+                push_format_string(&context->scratch, "#define %.*s", node->name.size, node->name.data);
+                context->scratch.current -= 1; // @hack: remove the zero-terminator.
+                
+                if(node->is_function_like){
+                    *push_uninitialized_struct(&context->scratch, char) = '(';
+                    if(node->arguments.first == null){
+                        *push_uninitialized_struct(&context->scratch, char) = ')';
+                        *push_uninitialized_struct(&context->scratch, char) = ' ';
+                    }else{
+                        for(struct define_argument *argument = node->arguments.first; argument; argument = argument->next){
+                            if(argument->next){
+                                push_format_string(&context->scratch, "%.*s, ", argument->argument.size, argument->argument.data);
+                                context->scratch.current -= 1; // @hack: remove the zero-terminator.
+                            }else if(node->is_varargs){
+                                if(atoms_match(globals.keyword__VA_ARGS__, argument->argument)){
+                                    push_format_string(&context->scratch, "...) ");
                                     context->scratch.current -= 1; // @hack: remove the zero-terminator.
-                                }else if(node->is_varargs){
-                                    if(atoms_match(globals.keyword__VA_ARGS__, argument->argument)){
-                                        push_format_string(&context->scratch, "...) ");
-                                        context->scratch.current -= 1; // @hack: remove the zero-terminator.
-                                    }else{
-                                        push_format_string(&context->scratch, "%.*s...) ", argument->argument.size, argument->argument.data);
-                                        context->scratch.current -= 1; // @hack: remove the zero-terminator.
-                                    }
                                 }else{
-                                    push_format_string(&context->scratch, "%.*s) ", argument->argument.size, argument->argument.data);
+                                    push_format_string(&context->scratch, "%.*s...) ", argument->argument.size, argument->argument.data);
                                     context->scratch.current -= 1; // @hack: remove the zero-terminator.
                                 }
+                            }else{
+                                push_format_string(&context->scratch, "%.*s) ", argument->argument.size, argument->argument.data);
+                                context->scratch.current -= 1; // @hack: remove the zero-terminator.
                             }
                         }
-                    }else{
-                        *push_uninitialized_struct(&context->scratch, char) = ' ';
                     }
-                    
-                    for(struct define_replacement_node *replacement = node->replacement_list.first; replacement; replacement = replacement->next){
-                        
-                        switch(replacement->kind){
-                            case DEFINE_REPLACEMENT_tokens:{
-                                struct token_array tokens = replacement->tokens;
-                                for(smm index = 0; index < tokens.size; index++){
-                                    struct token *token = &tokens.data[index];
-                                    memcpy(push_uninitialized_data(&context->scratch, char, token->size), token->data, token->size);
-                                }
-                            }break;
-                            case DEFINE_REPLACEMENT_argument:{
-                                struct define_argument *argument = replacement->argument;
-                                memcpy(push_uninitialized_data(&context->scratch, char, argument->argument.size), argument->argument.data, argument->argument.size);
-                            }break;
-                            case DEFINE_REPLACEMENT_hash:{
-                                *push_uninitialized_struct(&context->scratch, char) = '#';
-                            }break;
-                            case DEFINE_REPLACEMENT_hashhash:{
-                                *push_uninitialized_struct(&context->scratch, char) = '#';
-                                *push_uninitialized_struct(&context->scratch, char) = '#';
-                            }break;
-                            invalid_default_case();
-                        }
-                    }
-                    
-                    *push_uninitialized_struct(&context->scratch, char) = '\n';
+                }else{
+                    *push_uninitialized_struct(&context->scratch, char) = ' ';
                 }
+                
+                for(struct define_replacement_node *replacement = node->replacement_list.first; replacement; replacement = replacement->next){
+                    
+                    switch(replacement->kind){
+                        case DEFINE_REPLACEMENT_tokens:{
+                            struct token_array tokens = replacement->tokens;
+                            for(smm index = 0; index < tokens.size; index++){
+                                struct token *token = &tokens.data[index];
+                                memcpy(push_uninitialized_data(&context->scratch, char, token->size), token->data, token->size);
+                            }
+                        }break;
+                        case DEFINE_REPLACEMENT_argument:{
+                            struct define_argument *argument = replacement->argument;
+                            memcpy(push_uninitialized_data(&context->scratch, char, argument->argument.size), argument->argument.data, argument->argument.size);
+                        }break;
+                        case DEFINE_REPLACEMENT_hash:{
+                            *push_uninitialized_struct(&context->scratch, char) = '#';
+                        }break;
+                        case DEFINE_REPLACEMENT_hashhash:{
+                            *push_uninitialized_struct(&context->scratch, char) = '#';
+                            *push_uninitialized_struct(&context->scratch, char) = '#';
+                        }break;
+                        invalid_default_case();
+                    }
+                }
+                
+                *push_uninitialized_struct(&context->scratch, char) = '\n';
             }
             
             smm preprocessed_file_size = (char *)arena_current(&context->scratch) - preprocessed_file_start;

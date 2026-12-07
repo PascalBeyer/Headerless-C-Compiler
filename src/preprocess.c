@@ -51,11 +51,6 @@ func struct define_argument *lookup_define_argument(struct define_argument_list 
     return ret;
 }
 
-struct define_list{
-    struct define_node *first;
-    struct define_node *last;
-};
-
 struct define_replacement_node{
     struct define_replacement_node *next;
     enum define_replacement_kind{
@@ -96,8 +91,6 @@ enum builtin_define_type{
 };
 
 struct define_node{
-    struct define_node *next;
-    struct define_node *prev;
     struct token *defined_token;
     struct atom name;
     
@@ -352,62 +345,134 @@ func struct token *push_token_copy(struct memory_arena *arena, struct token toke
 }
 
 //_____________________________________________________________________________________________________________________
-// 
+// Defines
 
 func void register_define(struct context *context, struct define_node *new_node){
     
     assert(new_node->name.size != 0);
     
     if(2 * context->define_table.amount + 1 > context->define_table.capacity){
-        begin_counter(context, define_table_grow);
         u64 new_capacity = 2 * max_of(context->define_table.capacity, 256);
         u64 new_mask = new_capacity - 1;
-        struct define_list *new_lists = push_data(&context->scratch, struct define_list, new_capacity);
+        struct define_slot *new_slots = push_data(&context->scratch, struct define_slot, new_capacity);
         
-        for(u64 i = 0; i < context->define_table.capacity; i++){
-            struct define_list list = context->define_table.lists[i];
-            for(struct define_node *node = list.first; node;){
-                // save 'next' because we are gonna clober it in just a second
-                struct define_node *next = node->next;
-                
-                // insert 'node' into the new table
-                u64 hash  = node->name.string_hash;
-                u64 index = hash & new_mask;
-                dll_push_back(new_lists[index], node);
-                node = next;
+        for(u64 table_index = 0; table_index < context->define_table.capacity; table_index++){
+            struct define_slot slot = context->define_table.slots[table_index];
+            
+            if(slot.node_index_plus_1){
+                for(u64 index = (slot.hash & new_mask);; index = (index + 1) & new_mask){
+                    if(new_slots[index].node_index_plus_1 == 0){
+                        new_slots[index].hash = slot.hash;
+                        new_slots[index].node_index_plus_1 = slot.node_index_plus_1;
+                        break;
+                    }
+                }
             }
         }
         
         context->define_table.capacity = new_capacity;
-        context->define_table.lists    = new_lists;
+        context->define_table.slots    = new_slots;
         context->define_table.mask     = new_mask;
-        end_counter(context, define_table_grow);
     }
     
-    // insert the node into the table
-    u64 hash = new_node->name.string_hash;
-    struct define_list *at = context->define_table.lists + (hash & context->define_table.mask);
+    if(context->define_table.nodes_amount == context->define_table.nodes_capacity){
+        u64 new_capacity = 2 * max_of(context->define_table.nodes_capacity, 256);
+        struct define_node **new_nodes = push_uninitialized_data(&context->scratch, struct define_node *, new_capacity);
+        if(context->define_table.nodes_amount){
+            memcpy(new_nodes, context->define_table.nodes, sizeof(*new_nodes) * context->define_table.nodes_amount);
+        }
+        context->define_table.nodes = new_nodes;
+        context->define_table.nodes_capacity = new_capacity;
+    }
     
-    dll_push_front(*at, new_node);
+    u64 node_index = context->define_table.nodes_amount++;
+    context->define_table.nodes[node_index] = new_node;
     context->define_table.amount += 1;
     
+    struct define_slot *slots = context->define_table.slots;
+    u64 mask = context->define_table.mask;
+    u32 hash = new_node->name.string_hash;
+    
+    for(u64 index = (hash & mask);; index = (index + 1) & mask){
+        if(slots[index].node_index_plus_1 == 0){
+            slots[index].hash = hash;
+            slots[index].node_index_plus_1 = (u32)(node_index + 1);
+            break;
+        }
+    }
 }
 
 func struct define_node *lookup_define(struct context *context, struct atom name){
     
-    smm slot_index = (name.string_hash & context->define_table.mask);
-    struct define_list *slot = context->define_table.lists + slot_index;
+    struct define_slot *slots = context->define_table.slots;
+    u64 mask = context->define_table.mask;
+    u32 hash = name.string_hash;
     
-    struct define_node *define = null;
+    for(u64 index = (hash & mask);; index = (index + 1) & mask){
+        struct define_slot *slot = slots + index;
+        u32 node_index_plus_1 = slot->node_index_plus_1;
+        
+        if(!node_index_plus_1) return null;
+        
+        if(slot->hash == hash){
+            struct define_node *node = context->define_table.nodes[node_index_plus_1 - 1];
+            if(atoms_match(node->name, name)) return node;
+        }
+    }
+}
+
+func int remove_define(struct context *context, struct atom name){
+    struct define_slot *slots = context->define_table.slots;
+    u64 mask = context->define_table.mask;
+    u32 hash = name.string_hash;
+    u64 index = (hash & mask);
     
-    for(struct define_node *node = slot->first; node; node = node->next){
-        if(atoms_match(node->name, name)){
-            define = node;
-            break;
+    // 
+    // Find the slot.
+    // 
+    while(1){
+        struct define_slot *slot = slots + index;
+        u32 node_index_plus_1 = slot->node_index_plus_1;
+        
+        if(!node_index_plus_1) return 0; // Not found.
+        
+        if(slot->hash == hash){
+            struct define_node *node = context->define_table.nodes[node_index_plus_1 - 1];
+            if(atoms_match(node->name, name)) break;
+        }
+        
+        index = (index + 1) & mask;
+    }
+    
+    // Backward-shift deletion. Move entries whose probe path crosses the hole
+    // into it, so lookups can still stop at the first empty slot.
+    u64 hole = index;
+    u64 scan = index;
+    
+    while(true){
+        scan = (scan + 1) & mask;
+        struct define_slot *scan_slot = slots + scan;
+        
+        if(!scan_slot->node_index_plus_1) break;
+        
+        u64 home = scan_slot->hash & mask;
+        b32 can_move;
+        
+        if(scan > hole){
+            can_move = (home <= hole || home > scan);
+        }else{
+            can_move = (home <= hole && home > scan);
+        }
+        
+        if(can_move){
+            slots[hole] = *scan_slot;
+            hole = scan;
         }
     }
     
-    return define;
+    slots[hole].node_index_plus_1 = 0;
+    context->define_table.amount -= 1;
+    return 1;
 }
 
 //_____________________________________________________________________________________________________________________
@@ -4237,12 +4302,9 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                     }
                     
                     struct token undef_token = next_token_raw(context);
-                    struct define_node *define = lookup_define(context, undef_token.atom);
+                    int removed_define = remove_define(context, undef_token.atom);
                     
-                    if(define){
-                        u64 index = define->name.string_hash & context->define_table.mask;
-                        dll_remove(context->define_table.lists[index], define);
-                    }else{
+                    if(!removed_define){
                         report_warning(context, WARNING_undef_on_undefined, &undef_token, "'#undef' on undefined identifier.");
                     }
                 }break;
