@@ -370,7 +370,7 @@ if((recurse_type)->flags & TYPE_FLAG_pdb_permanent){                            
                 
                 {
                     struct token_location_information location_information = get_location_for_token(location_arena, compound->compilation_unit, compound->identifier);
-                    struct file *file = globals.file_table.data[location_information.file_index];
+                    struct file *file = location_information.file;
                     *push_struct_unaligned(arena, u32) = file->file_number;
                     *push_struct_unaligned(arena, u32) = location_information.line;
                     *push_struct_unaligned(arena, u32) = location_information.column;
@@ -389,7 +389,7 @@ if((recurse_type)->flags & TYPE_FLAG_pdb_permanent){                            
                         push_zero_terminated_string_copy(arena, token_get_string(member->name));
                         
                         struct token_location_information location_information = get_location_for_token(location_arena, compound->compilation_unit, member->name);
-                        struct file *file = globals.file_table.data[location_information.file_index];
+                        struct file *file = location_information.file;
                         *push_struct_unaligned(arena, u32) = file->file_number;
                         *push_struct_unaligned(arena, u32) = location_information.line;
                         *push_struct_unaligned(arena, u32) = location_information.column;
@@ -406,7 +406,7 @@ if((recurse_type)->flags & TYPE_FLAG_pdb_permanent){                            
                         push_zero_terminated_string_copy(arena, token_get_string(member->name));
                         
                         struct token_location_information location_information = get_location_for_token(location_arena, compound->compilation_unit, member->name);
-                        struct file *file = globals.file_table.data[location_information.file_index];
+                        struct file *file = location_information.file;
                         *push_struct_unaligned(arena, u32) = file->file_number;
                         *push_struct_unaligned(arena, u32) = location_information.line;
                         *push_struct_unaligned(arena, u32) = location_information.column;
@@ -425,7 +425,7 @@ if((recurse_type)->flags & TYPE_FLAG_pdb_permanent){                            
                 struct ast_compound_type *compound = (struct ast_compound_type *)subtype;
                 
                 struct token_location_information location_information = get_location_for_token(location_arena, compound->compilation_unit, compound->identifier);
-                struct file *file = globals.file_table.data[location_information.file_index];
+                struct file *file = location_information.file;
                 
                 *push_struct(arena, u8) = ABBREV_enumeration_type;
                 push_zero_terminated_string_copy(arena, token_get_string(compound->identifier));
@@ -578,7 +578,7 @@ void dwarf_emit_debug_information_for_function__recursive(struct ast_function *f
             
             struct string identifier = token_get_string(decl->identifier);
             struct token_location_information location = get_location_for_token(location_arena, function->compilation_unit, decl->identifier);
-            struct file *file = globals.file_table.data[location.file_index];
+            struct file *file = location.file;
             
             if(decl->type->dwarf_form_offset == 0){
                 dwarf_register_type(arena, decl->type, scratch, location_arena, debug_info_base); // I think we can simply register the type here.
@@ -2109,7 +2109,7 @@ void write_elf(struct string output_file_path, struct memory_arena *arena, struc
             struct ast_function *function = (struct ast_function *)function_node->value;
             
             struct token_location_information initial_location = get_location_for_token(location_arena, function->compilation_unit, function->scope->token);
-            struct file *file = globals.file_table.data[initial_location.file_index];
+            struct file *file = initial_location.file;
             
             if(file_number != file->file_number){
                 *push_struct(arena, u8) = /*DW_LNS_set_file*/4;
@@ -2887,7 +2887,7 @@ void write_elf(struct string output_file_path, struct memory_arena *arena, struc
                 
                 struct string identifier = token_get_string(decl->identifier);
                 struct token_location_information location = get_location_for_token(location_arena, decl->compilation_unit, decl->identifier);
-                struct file *file = globals.file_table.data[location.file_index];
+                struct file *file = location.file;
                 
                 if(decl->kind == IR_typedef){
                     if(type->dwarf_form_offset == 0 && type != &globals.typedef_void){
@@ -2931,7 +2931,7 @@ void write_elf(struct string output_file_path, struct memory_arena *arena, struc
             struct ast_scope *root_scope = function->scope;
             
             struct token_location_information initial_location = get_location_for_token(location_arena, function->compilation_unit, root_scope->token);
-            struct file *file = globals.file_table.data[initial_location.file_index];
+            struct file *file = initial_location.file;
             
             struct ast_type *return_type = function->type->return_type;
             int returns_void = (return_type == &globals.typedef_void);

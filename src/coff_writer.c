@@ -2434,7 +2434,7 @@ string_lexically_smaller( \
             if(!node->token) continue;
             struct ast_compound_type *type = (struct ast_compound_type *)node->ast;
             
-            struct file *file = globals.file_table.data[token_get_file_index(type->compilation_unit, type->identifier)];
+            struct file *file = token_get_file(type->compilation_unit, type->identifier);
             
             begin_id_record(0x1607);  // LF_UDT_MOD_SRC_LINE
             
@@ -2454,7 +2454,7 @@ string_lexically_smaller( \
             struct ast_declaration *decl = (struct ast_declaration *)it->value;
             struct ast_type *type = decl->type;
             
-            struct file *file = globals.file_table.data[token_get_file_index(decl->compilation_unit, decl->identifier)];
+            struct file *file = token_get_file(decl->compilation_unit, decl->identifier);
             
             begin_id_record(0x1607);  // LF_UDT_MOD_SRC_LINE
             

@@ -1092,8 +1092,7 @@ void codeview_push_debug_s_lines(struct ast_function *function, struct memory_ar
     }
     
     struct ast_scope *scope = function->scope;
-    u32 file_index = token_get_file_index(function->compilation_unit, scope->token);
-    struct file *file = globals.file_table.data[file_index];
+    struct file *file = token_get_file(function->compilation_unit, scope->token);
     
     struct codeview_lines_block{
         u32 offset_in_file_checksums;

@@ -1353,7 +1353,7 @@ void function_maybe_add_line_information(struct context *context, struct token *
     
     struct token_location_information location = get_location_for_token(context->arena, context->current_compilation_unit, token);
     
-    if(location.file_index == context->function_file_index && location.line != context->last_line_pushed){
+    if(location.file == context->function_file && location.line != context->last_line_pushed){
         context->last_line_pushed = location.line;
         
         struct ast_function *current_function = context->current_function;

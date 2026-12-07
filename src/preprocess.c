@@ -1554,10 +1554,8 @@ func struct token *expand_define(struct context *context, struct token *token_to
                 token->string_hash = 0;
                 token->location_index  = macro_expansion_record->macro_expansion_index;
                 
-                u32 file_index = macro_expansion_record->file_index;
-                
                 if(define->builtin_define_type == BUILTIN_DEFINE___FILE__){
-                    struct string file_name = strip_file_path(string_from_cstring(globals.file_table.data[file_index]->absolute_file_path));
+                    struct string file_name = strip_file_path(string_from_cstring(macro_expansion_record->file->absolute_file_path));
                     
                     struct string quoted_format_string = push_format_string(context->arena, "\"%.*s\"", file_name.size, file_name.data);
                     
@@ -2433,7 +2431,7 @@ func struct file *get_or_load_file_for_include_string(struct context *context, s
         //
         // First check relative to this file.
         //
-        struct file *parent_file = globals.file_table.data[token_get_file_index(context->current_compilation_unit, directive)];
+        struct file *parent_file = token_get_file(context->current_compilation_unit, directive);
         
         // For the purposes of reporting warnings we want to treat ""-includes in system include files the same as system includes.
         if(parent_file->is_system_include) is_system_include = true;
@@ -3429,7 +3427,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                     // 
                     
                     struct macro_expansion_record *macro_expansion_record = &current_compilation_unit->macro_expansion_records[macro_expansion_record_index];
-                    macro_expansion_record->file_index = include_file->file_index;
+                    macro_expansion_record->file = include_file;
                     macro_expansion_record->macro_expansion_index = macro_expansion_index;
                     macro_expansion_record->expanded_token = include_file->contents.data + offset;
                     macro_expansion_record->defined_token  = define->name.data;
@@ -4426,7 +4424,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         }
                         got_newline = true;
                         
-                        struct file *parent_file = globals.file_table.data[token_get_file_index(current_compilation_unit, &directive)];
+                        struct file *parent_file = token_get_file(current_compilation_unit, &directive);
                         
                         struct file *next_include = get_or_load_file_by_walking_system_include_directories(context, file_name, parent_file);
                         if(!next_include){
@@ -4496,7 +4494,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             }
                         }
                         
-                        struct file *parent_file = globals.file_table.data[token_get_file_index(current_compilation_unit, &directive)];
+                        struct file *parent_file = token_get_file(current_compilation_unit, &directive);
                         
                         if(is_system_include){
                             // @incomplete
@@ -4592,7 +4590,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                     
                     if(atoms_match(pragma_directive.atom, globals.pragma_once)){
                         struct pragma_once_list_node *node = push_struct(&context->scratch, struct pragma_once_list_node);
-                        node->file = globals.file_table.data[token_get_file_index(current_compilation_unit, &pragma_directive)];
+                        node->file = token_get_file(current_compilation_unit, &pragma_directive);
                         
                         sll_push_back(context->pragma_once_file_list, node);
                     }else if(atoms_match(pragma_directive.atom, globals.pragma_pack)){
@@ -4720,7 +4718,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         if(string_literal.type == TOKEN_string_literal){
                             struct string c_file = strip_prefix_and_quotes(token_get_string(&string_literal));
                             
-                            struct file *parent_file = globals.file_table.data[token_get_file_index(current_compilation_unit, &string_literal)];
+                            struct file *parent_file = token_get_file(current_compilation_unit, &string_literal);
                             struct string path = strip_file_name(string_from_cstring(parent_file->absolute_file_path));
                             struct string absolute_file_path = canonicalize_slashes(concatenate_file_paths(&context->scratch, path, c_file));
                             

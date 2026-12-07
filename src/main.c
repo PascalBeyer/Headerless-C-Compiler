@@ -438,7 +438,7 @@ static struct{
             struct token_array tokens;
             
             struct macro_expansion_record{
-                s32 file_index;
+                struct file *file;
                 s32 macro_expansion_index;
                 
                 u8 *expanded_token;
@@ -958,7 +958,7 @@ struct context{
     // smm if_true_label;  // Used to track that && and || jump to the correct place if inside 
     // smm if_false_label;
     
-    smm function_file_index;
+    struct file *function_file;
     smm last_line_pushed; // :function_line_information
     smm last_offset_pushed;
     
@@ -3105,7 +3105,7 @@ func void worker_preprocess_file(struct context *context, struct work_queue_entr
         struct token_location_information last_location = {
             .line = 1,
             .column = 1,
-            .file_index = -1,
+            .file = &globals.invalid_file,
         };
         struct token *last_token = &globals.invalid_token;
         
@@ -3115,7 +3115,7 @@ func void worker_preprocess_file(struct context *context, struct work_queue_entr
             struct token *token = &tokenized_file.data[token_index];
             struct token_location_information location = get_location_for_token(context->arena, context->current_compilation_unit, token);
             
-            if(location.line != last_location.line || location.file_index != last_location.file_index){ 
+            if(location.line != last_location.line || location.file != last_location.file){ 
                 
                 *push_uninitialized_struct(&context->scratch, char) = '\n';
                 if(location.line != last_location.line + 1){
@@ -3124,8 +3124,8 @@ func void worker_preprocess_file(struct context *context, struct work_queue_entr
                 }
                 
                 
-                if(!globals.skip_line_directives && location.file_index != last_location.file_index){
-                    char *filename = globals.file_table.data[location.file_index]->absolute_file_path;
+                if(!globals.skip_line_directives && location.file != last_location.file){
+                    char *filename = location.file->absolute_file_path;
                     struct string line_directive = push_format_string(&context->scratch, "#line %u \"%s\"\n", location.line, filename);
                     
                     // @hack: remove the zero-terminator.
@@ -3684,7 +3684,7 @@ func void worker_parse_function(struct context *context, struct work_queue_entry
         // 
         context->last_line_pushed = -1;
         context->last_offset_pushed = -1;
-        context->function_file_index = token_get_file_index(context->current_compilation_unit, first_token);
+        context->function_file = token_get_file(context->current_compilation_unit, first_token);
     }
     
     struct ast_scope *scope = function->scope;

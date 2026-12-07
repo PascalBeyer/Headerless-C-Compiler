@@ -73,7 +73,7 @@ struct error_report_node{
     struct token_location_information{
         u32 line;
         u32 column;
-        s32 file_index;
+        struct file *file;
     } location;
 };
 
@@ -98,8 +98,8 @@ func int error_node_smaller_function(struct error_report_node *it, struct error_
             //       but adjusting much for preprocessor errors seems wrong.
             
             // The tokens were copied... Just compare file_index, line and column
-            if(it->location.file_index < piveot->location.file_index) return true;
-            if(it->location.file_index > piveot->location.file_index) return false;
+            if(it->location.file < piveot->location.file) return true;
+            if(it->location.file > piveot->location.file) return false;
             
             if(it->location.line < piveot->location.line) return true;
             if(it->location.line > piveot->location.line) return false;
@@ -141,10 +141,7 @@ func void print_one_error_node(struct error_report_node *node){
         struct string str = token_get_string(token);
         if(token->type == TOKEN_embed) str = string("<embeded-data>");
         
-        // @note: -1 is okay as we have a special file there that tells us * predefined token * as absolute file path.
-        assert(node->location.file_index == -1 || node->location.file_index < array_count(globals.file_table.data));
-        
-        char *path = globals.file_table.data[node->location.file_index]->absolute_file_path;
+        char *path = node->location.file->absolute_file_path;
         print("%s(%u,%u): %s ", path, node->location.line, node->location.column, error_kind_string[node->kind]);
         
         if(node->warning_type != WARNING_none){
@@ -157,16 +154,16 @@ func void print_one_error_node(struct error_report_node *node){
     }
 }
 
-func s32 token_get_file_index(struct compilation_unit *compilation_unit, struct token *token){
-    if(token->location_index == -1) return -1;
+func struct file *token_get_file(struct compilation_unit *compilation_unit, struct token *token){
+    if(token->location_index == -1) return &globals.invalid_file;
     
     if(token->location_index & 0x80000000){
         u32 macro_expansion_index = token->location_index & 0x7fffffff;
         struct macro_expansion_record *record = &compilation_unit->macro_expansion_records[macro_expansion_index];
-        return record->file_index;
+        return record->file;
     }else{
         struct include_record *record = &compilation_unit->include_records[token->location_index];
-        return record->file->file_index;
+        return record->file;
     }
 }
 
@@ -175,7 +172,7 @@ func struct token_location_information get_location_for_token(struct memory_aren
     struct token_location_information ret = {0};
     
     if(token->location_index == -1){
-        ret.file_index = -1;
+        ret.file = &globals.invalid_file;
         ret.column = 1;
         ret.line = 1;
         return ret;
@@ -183,16 +180,18 @@ func struct token_location_information get_location_for_token(struct memory_aren
     
     u8 *token_data = token->data;
     
+    struct file *file = 0;
+    
     if(compilation_unit){
         if(token->location_index & 0x80000000){
             u32 macro_expansion_index = token->location_index & 0x7fffffff;
             
             struct macro_expansion_record *record = &compilation_unit->macro_expansion_records[macro_expansion_index];
-            ret.file_index = record->file_index;
+            file = record->file;
             token_data = record->expanded_token;
         }else{
             struct include_record *record = &compilation_unit->include_records[token->location_index];
-            ret.file_index = record->file->file_index;
+            file = record->file;
         }
     }else{
         // 
@@ -201,17 +200,18 @@ func struct token_location_information get_location_for_token(struct memory_aren
         // Since, in this case we copy the token and save it for later, but the original token is deleted.
         // 
         for(u64 index = 0; index < array_count(globals.file_table.data); index++){
-            struct file *file = globals.file_table.data[index];
-            if(!file) continue;
+            struct file *check = globals.file_table.data[index];
+            if(!check) continue;
             
-            if(file->contents.data <= token_data && token_data < file->contents.data + file->contents.size){
-                ret.file_index = file->file_index;
+            if(check->contents.data <= token_data && token_data < check->contents.data + check->contents.size){
+                file = check;
                 break;
             }
         }
     }
     
-    struct file *file = globals.file_table.data[ret.file_index];
+    ret.file = file;
+    
     assert(file->contents.data <= token_data && token_data < file->contents.data + file->contents.size);
     
     if(!file->line_table){
@@ -353,9 +353,7 @@ func int should_report_warning_for_token(struct context *context, struct token *
         assert(compilation_unit);
     }
     
-    s32 file_index = token_get_file_index(compilation_unit, token);
-    
-    return !globals.file_table.data[file_index]->is_system_include;
+    return !token_get_file(compilation_unit, token)->is_system_include;
 }
 
 PRINTLIKE __declspec(noinline) func void report_warning(struct context *context, enum warning warning, struct token *token, char *format, ...){
