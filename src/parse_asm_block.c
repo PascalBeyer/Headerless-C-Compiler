@@ -1973,7 +1973,7 @@ void gnu_parse_inline_asm_block(struct context *context){
     context->include_stack.nodes = &node;
     context->include_stack.size = 0;
     context->include_stack.capacity = 1;
-    push_to_include_stack(context, tokens, &hack_file);
+    push_to_include_stack(context, tokens, &hack_file, -1, 0);
     
     char *error = null;
     struct token error_token = {0};

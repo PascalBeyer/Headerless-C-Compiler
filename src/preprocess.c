@@ -237,7 +237,18 @@ func void eat_whitespace_comments_and_newlines_define(struct context *context){
 //_____________________________________________________________________________________________________________________
 // Include Stack Routines
 
-func void push_to_include_stack(struct context *context, struct raw_token_array tokens, struct file *file){
+func void push_to_include_stack(struct context *context, struct raw_token_array tokens, struct file *file, smm parent_include_record_index, u8 *site){
+    
+    struct compilation_unit *compilation_unit = context->current_compilation_unit;
+    
+    dynarray_maybe_grow(struct include_record, context->arena, compilation_unit->include_records, compilation_unit->amount_of_include_records, compilation_unit->include_records_capacity);
+    
+    u64 include_record_index = compilation_unit->amount_of_include_records++;
+    struct include_record *include_record = &compilation_unit->include_records[include_record_index];
+    include_record->file = file;
+    include_record->parent_include_index = (u32)parent_include_record_index;
+    include_record->include_token = site;
+    
     if(context->include_stack.size == context->include_stack.capacity){
         smm new_capacity = 2 * context->include_stack.capacity;
         struct include_stack_node *new_nodes = push_uninitialized_data(&context->scratch, struct include_stack_node, new_capacity);
@@ -250,8 +261,26 @@ func void push_to_include_stack(struct context *context, struct raw_token_array 
     struct include_stack_node *new_node = &context->include_stack.nodes[index];
     new_node->tokens = tokens;
     new_node->file = file;
+    new_node->include_record_index = include_record_index;
     new_node->at = 0;
     new_node->offset = 0;
+    
+    
+    if(file->tokens.size && file->tokens.data[file->tokens.size-1].type == TOKEN_error){
+        struct raw_token error_token = file->tokens.data[file->tokens.size-1];
+        if(error_token.size >= 2){
+            struct string string = create_string(file->contents.data + file->contents.size - error_token.size, 2);
+            if(string_match(string, string("/*"))){
+                struct token token = {
+                    .type = TOKEN_error,
+                    .location_index = (u32)(context->current_compilation_unit->amount_of_include_records-1),
+                    .atom = atom_for_string(string),
+                };
+                
+                report_error(context, &token, "Unterminated block comment.");
+            }
+        }
+    }
 }
 
 func struct token get_current_token_raw(struct context *context){
@@ -272,7 +301,7 @@ func struct token get_current_token_raw(struct context *context){
         
         struct token ret = {
             .type = raw->type,
-            .location_index = node->file->file_index,
+            .location_index = (s32)node->include_record_index,
             .data = node->file->contents.data + node->offset,
             .size = raw->size,
         };
@@ -2345,22 +2374,6 @@ func struct file *load_or_get_source_file_by_absolute_path(struct context *conte
     file->contents = file_contents;
     file->tokens = tokenize_raw(context, file_contents);
     
-    if(file->tokens.size && file->tokens.data[file->tokens.size-1].type == TOKEN_error){
-        struct raw_token error_token = file->tokens.data[file->tokens.size-1];
-        if(error_token.size >= 2){
-            struct string string = create_string(file_contents.data + file_contents.size - error_token.size, 2);
-            if(string_match(string, string("/*"))){
-                struct token token = {
-                    .type = TOKEN_error,
-                    .location_index = file->file_index,
-                    .atom = atom_for_string(string),
-                };
-                
-                report_error(context, &token, "Unterminated block comment.");
-            }
-        }
-    }
-    
     end:
     atomic_store(int, file->in_progress, false);
     
@@ -3035,7 +3048,7 @@ func s64 static_if_evaluate(struct context *context){
 
 //_____________________________________________________________________________________________________________________
 
-func void maybe_push_file_to_include_stack(struct context *context, struct file *file){
+func void maybe_push_file_to_include_stack(struct context *context, struct file *file, smm parent_include_file_index, u8 *site){
     
     //
     // Check if we are one of the files that contained a '#pragma once' in this compilation unit,
@@ -3063,7 +3076,7 @@ func void maybe_push_file_to_include_stack(struct context *context, struct file 
         atomic_preincrement(&file->amount_of_times_included);
         
         if(tokens.amount){
-            push_to_include_stack(context, tokens, file);
+            push_to_include_stack(context, tokens, file, parent_include_file_index, site);
         }
     }
 }
@@ -3082,40 +3095,47 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
     
     context->counter_define_value = 0;
     
-    {
-        if(globals.cli_options.show_includes){
-            print("\n%.*s\n", initial_absolute_file_path.size, initial_absolute_file_path.data);
-        }
-        
-        struct file *main_file = load_or_get_source_file_by_absolute_path(context, (char *)initial_absolute_file_path.data, file_size, false);
-        atomic_preincrement(&main_file->amount_of_times_included);
-        context->current_compilation_unit->main_file = main_file;
-        
-        struct raw_token_array array = main_file->tokens;
-        if(context->error || array.size == 0) return (struct token_array)zero_struct;
-        
-        // 
-        // Initialize the token stack.
-        // 
-        context->token_stack.capacity = 0x100;
-        context->token_stack.size = 0;
-        context->token_stack.blocked_size = 0;
-        context->token_stack.nodes = push_uninitialized_data(&context->scratch, struct token_stack_node, 0x100);
-        
-        // 
-        // Initialize the include stack.
-        // 
-        context->include_stack.capacity = 0x100;
-        context->include_stack.size = 0;
-        context->include_stack.nodes = push_uninitialized_data(&context->scratch, struct include_stack_node, 0x100);
-        
-        push_to_include_stack(context, array, main_file);
-        
-        // 
-        // Push the predefined tokens as the first thing to be parsed!.
-        // 
-        push_to_include_stack(context, globals.predefined_tokens, globals.file_table.invalid_file);
+    if(globals.cli_options.show_includes){
+        print("\n%.*s\n", initial_absolute_file_path.size, initial_absolute_file_path.data);
     }
+    
+    struct compilation_unit *current_compilation_unit = context->current_compilation_unit;
+    
+    struct file *main_file = load_or_get_source_file_by_absolute_path(context, (char *)initial_absolute_file_path.data, file_size, false);
+    atomic_preincrement(&main_file->amount_of_times_included);
+    current_compilation_unit->main_file = main_file;
+    
+    struct raw_token_array root_token_array = main_file->tokens;
+    if(context->error || root_token_array.size == 0) return (struct token_array)zero_struct;
+    
+    // 
+    // Initialize the token stack.
+    // 
+    context->token_stack.capacity = 0x100;
+    context->token_stack.size = 0;
+    context->token_stack.blocked_size = 0;
+    context->token_stack.nodes = push_uninitialized_data(&context->scratch, struct token_stack_node, 0x100);
+    
+    // 
+    // Initialize the include records.
+    // 
+    current_compilation_unit->include_records_capacity = 0x10;
+    current_compilation_unit->include_records = push_data(context->arena, struct include_record, current_compilation_unit->include_records_capacity);
+    current_compilation_unit->amount_of_include_records = 0;
+    
+    // 
+    // Initialize the include stack.
+    // 
+    context->include_stack.capacity = 0x100;
+    context->include_stack.size = 0;
+    context->include_stack.nodes = push_uninitialized_data(&context->scratch, struct include_stack_node, 0x100);
+    
+    push_to_include_stack(context, root_token_array, main_file, -1, 0);
+    
+    // 
+    // Push the predefined tokens as the first thing to be parsed!.
+    // 
+    push_to_include_stack(context, globals.predefined_tokens, globals.file_table.invalid_file, -1, 0);
     
     struct memory_arena *scratch = &context->scratch;
     
@@ -3137,8 +3157,6 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
     int got_function_like_define_this_token = 0;
     struct define_node *got_function_like_define = 0;
     struct token define_token = {0};
-    
-    struct compilation_unit *current_compilation_unit = context->current_compilation_unit;
     
     u64 macro_expansion_record_capacity = 0x10;
     current_compilation_unit->macro_expansion_records = push_data(context->arena, struct macro_expansion_record, macro_expansion_record_capacity);
@@ -3163,6 +3181,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
             struct include_stack_node *include_stack_node = &context->include_stack.nodes[context->include_stack.size-1];
             struct file *include_file = include_stack_node->file;
             struct raw_token_array tokens = include_stack_node->tokens;
+            smm include_record_index = include_stack_node->include_record_index;
             
             smm offset = include_stack_node->offset;
             
@@ -3200,7 +3219,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             }else{
                                 define_token = (struct token){
                                     .type = TOKEN_identifier,
-                                    .location_index = include_file->file_index,
+                                    .location_index = (s32)include_record_index,
                                     .atom = raw_token_atom,
                                 };;
                                 
@@ -3264,7 +3283,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                                 goto end;
                             }
                             
-                            maybe_push_file_to_include_stack(context, file);
+                            maybe_push_file_to_include_stack(context, file, include_record_index, postponed_directive.directive->data);
                         }else{
                             static_if_stack.first->is_true = static_if_evaluate(context) != 0;
                             if(context->should_exit_statement) goto end;
@@ -3311,7 +3330,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                     
                     struct token *out_token = push_uninitialized_struct(&context->emit_arena, struct token);
                     out_token->type = raw_token->type;
-                    out_token->location_index = include_file->file_index;
+                    out_token->location_index = (s32)include_record_index;
                     out_token->data = include_file->contents.data + offset;
                     out_token->size = raw_token->size;
                     out_token->string_hash = raw_token_string_hash;
@@ -3446,7 +3465,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             struct token *out_token = push_uninitialized_struct(&context->emit_arena, struct token);
                             out_token->type = token->type;
                             if(define == /*initial_define*/define_to_expand){
-                                out_token->location_index = include_file->file_index;
+                                out_token->location_index = (s32)include_record_index;
                             }else{
                                 out_token->location_index = macro_expansion_record->macro_expansion_index;
                             }
@@ -4373,7 +4392,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                                 goto end;
                             }
                             
-                            maybe_push_file_to_include_stack(context, file);
+                            maybe_push_file_to_include_stack(context, file, directive.location_index, directive.data);
                             continue;
                         }else{
                             assert(!have_postponed_directive);
@@ -4407,7 +4426,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         }
                         got_newline = true;
                         
-                        struct file *parent_file = globals.file_table.data[directive.location_index];
+                        struct file *parent_file = globals.file_table.data[token_get_file_index(current_compilation_unit, &directive)];
                         
                         struct file *next_include = get_or_load_file_by_walking_system_include_directories(context, file_name, parent_file);
                         if(!next_include){
@@ -4415,7 +4434,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             goto end;
                         }
                         
-                        maybe_push_file_to_include_stack(context, next_include);
+                        maybe_push_file_to_include_stack(context, next_include, directive.location_index, directive.data);
                         continue;
                     }else if(directive_kind == DIRECTIVE_embed){
                         assert(!have_postponed_directive); // @paranoid
@@ -4477,7 +4496,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             }
                         }
                         
-                        struct file *parent_file = globals.file_table.data[directive.location_index];
+                        struct file *parent_file = globals.file_table.data[token_get_file_index(current_compilation_unit, &directive)];
                         
                         if(is_system_include){
                             // @incomplete
@@ -4573,7 +4592,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                     
                     if(atoms_match(pragma_directive.atom, globals.pragma_once)){
                         struct pragma_once_list_node *node = push_struct(&context->scratch, struct pragma_once_list_node);
-                        node->file = globals.file_table.data[pragma_directive.location_index];
+                        node->file = globals.file_table.data[token_get_file_index(current_compilation_unit, &pragma_directive)];
                         
                         sll_push_back(context->pragma_once_file_list, node);
                     }else if(atoms_match(pragma_directive.atom, globals.pragma_pack)){
@@ -4701,7 +4720,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         if(string_literal.type == TOKEN_string_literal){
                             struct string c_file = strip_prefix_and_quotes(token_get_string(&string_literal));
                             
-                            struct file *parent_file = globals.file_table.data[string_literal.location_index];
+                            struct file *parent_file = globals.file_table.data[token_get_file_index(current_compilation_unit, &string_literal)];
                             struct string path = strip_file_name(string_from_cstring(parent_file->absolute_file_path));
                             struct string absolute_file_path = canonicalize_slashes(concatenate_file_paths(&context->scratch, path, c_file));
                             

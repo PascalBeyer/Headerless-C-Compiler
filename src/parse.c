@@ -2676,7 +2676,7 @@ func void parse_initializer_list(struct context *context, struct ast_type *type_
 
 
 // This routine patches 'decl->assign_expr' and 'decl->type' instead of returning them.
-func void parse_initializer(struct context *context, struct ast_declaration *decl, struct token *equals){
+func void parse_initializer(struct context *context, struct ast_declaration *decl, struct token *equals, struct token *identifier){
     
     struct ir_skip *ir_skip = null;
     if(decl->flags & DECLARATION_FLAGS_is_local_persist){
@@ -2888,7 +2888,7 @@ func void parse_initializer(struct context *context, struct ast_declaration *dec
         if(context->should_exit_statement) return;
         
         // If we are at global scope, submit that this is actually a definition.
-        parser_register_definition(context, decl, initializer_start, equals, type);
+        parser_register_definition(context, decl, initializer_start, equals, type, identifier);
     }else{
         // If we are at local scope, we control this declaration, thus we can just plug in
         // its expression and type slot.
@@ -9920,7 +9920,7 @@ func struct declaration_list parse_declaration_list(struct context *context, str
             if(!context->current_scope && scope){
                 // This is a global declaration and we define it!
                 
-                int we_have_defined_the_function = parser_register_definition(context, decl, (void *)scope, scope->token, specifiers.type);
+                int we_have_defined_the_function = parser_register_definition(context, decl, (void *)scope, scope->token, specifiers.type, identifier);
                 
                 if(!we_have_defined_the_function){
                     // If we have not defined the function, we are either `__declspec(selectany) or there was an error. 
@@ -10089,7 +10089,7 @@ func struct declaration_list parse_declaration_list(struct context *context, str
                     dead_code_marker = enter_dead_code(context);
                 }
                 
-                parse_initializer(context, decl, equals);
+                parse_initializer(context, decl, equals, identifier);
                 
                 if(dead_code_marker) exit_dead_code(context, dead_code_marker);
                 

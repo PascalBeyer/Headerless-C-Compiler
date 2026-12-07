@@ -446,6 +446,14 @@ static struct{
             } *macro_expansion_records;
             u64 amount_of_macro_expansion_records;
             
+            struct include_record{
+                struct file *file;
+                s32 parent_include_index;
+                u8 *include_token;
+            } *include_records;
+            u64 amount_of_include_records;
+            u64 include_records_capacity;
+            
         } hacky_global_compilation_unit;
         
         struct{
@@ -824,6 +832,7 @@ struct context{
             // WARNING: We explicitly initialize all of the members of this struct in some places instead of zero initializing it. Initialize with `push_to_include_stack`.
             struct raw_token_array tokens;
             struct file *file;
+            smm include_record_index;
             
             smm at;
             smm offset;
@@ -2183,7 +2192,7 @@ func struct ast_declaration *register_declaration(struct context *context, struc
     return decl;
 }
 
-func int parser_register_definition(struct context *context, struct ast_declaration *decl, struct ir *initializer, struct token *initializer_token, struct ast_type *type){
+func int parser_register_definition(struct context *context, struct ast_declaration *decl, struct ir *initializer, struct token *initializer_token, struct ast_type *type, struct token *identifier){
     assert(!context->should_sleep);
     assert(!(decl->flags & DECLARATION_FLAGS_is_enum_member));
     
@@ -2214,6 +2223,8 @@ func int parser_register_definition(struct context *context, struct ast_declarat
         //        e.g: replace 'int _start(int some_wrong_name)' by 'int _start(int the_right_name)'.
         //        We also use this for arrays of unknown size.
         decl->type = type; 
+        decl->compilation_unit = context->current_compilation_unit;
+        decl->identifier = identifier;
         return 1;
     }
 }
