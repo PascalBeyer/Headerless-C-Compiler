@@ -599,6 +599,8 @@ func void ast_list_append(struct ast_list *list, struct memory_arena *arena, enu
 #define DECLARATION_FLAGS_is_used                                  0x10000
 #define DECLARATION_FLAGS_is_unused                                0x20000
 #define DECLARATION_FLAGS_is_alias                                 0x40000
+#define DECLARATION_FLAGS_is_weak                                  0x80000
+
 
 struct ast_declaration{
     // @WARNING: This needs to match the part in ast_function.
