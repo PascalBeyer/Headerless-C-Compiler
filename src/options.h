@@ -11,13 +11,6 @@
 
 #define print_tokenizer_stats 0
 
-// tokenizer
-#define DEBUGGING_MACRO_EXPANSION 0
-#define DEBUG_DEFINE_ARGUMENT_SUBSTITUTION 0
-#define DEBUGGING_TOKEN_BUCKET_ARRAYS 0
-// #define DEFINE_TO_PRINT "__crt_va_start"
-
-
 #define PRINT_COMMAND_LINE 1
 #define PRINT_PREDEFINED_MACROS 0
 

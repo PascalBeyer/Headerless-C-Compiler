@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <sys/eventfd.h>
 #include <sys/ptrace.h>
+#include <sys/syscall.h>
 
 typedef int HANDLE;
 
@@ -200,6 +201,10 @@ func smm atomic_compare_and_swap_smm(smm *dest, smm source, smm comparand){
 
 func u64 atomic_compare_and_swap_u64(u64 *dest, u64 source, u64 comparand){
     return _InterlockedCompareExchange64((volatile long long *)dest, (long long)source, (long long)comparand);
+}
+
+func u64 atomic_compare_and_swap_u32(u32 *dest, u32 source, u32 comparand){
+    return _InterlockedCompareExchange((volatile int *)dest, (int)source, (int)comparand);
 }
 
 // returns 1 on success

@@ -141,7 +141,7 @@ func void print_one_error_node(struct error_report_node *node){
         struct string str = token_get_string(token);
         if(token->type == TOKEN_embed) str = string("<embeded-data>");
         
-        char *path = node->location.file->absolute_file_path;
+        char *path = (char *)node->location.file->absolute_file_path.data;
         print("%s(%u,%u): %s ", path, node->location.line, node->location.column, error_kind_string[node->kind]);
         
         if(node->warning_type != WARNING_none){
@@ -199,9 +199,8 @@ func struct token_location_information get_location_for_token(struct memory_aren
         // The only error report that currently needs this is #pragma comment(lib, "<unknown-lib>").
         // Since, in this case we copy the token and save it for later, but the original token is deleted.
         // 
-        for(u64 index = 0; index < array_count(globals.file_table.data); index++){
-            struct file *check = globals.file_table.data[index];
-            if(!check) continue;
+        for(smm index = 0; index < globals.files.size; index++){
+            struct file *check = globals.files.data[index];
             
             if(check->contents.data <= token_data && token_data < check->contents.data + check->contents.size){
                 file = check;

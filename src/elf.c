@@ -577,7 +577,7 @@ void dwarf_emit_debug_information_for_function__recursive(struct ast_function *f
             if(decl->flags & DECLARATION_FLAGS_is_enum_member) continue;
             
             struct string identifier = token_get_string(decl->identifier);
-            struct token_location_information location = get_location_for_token(location_arena, function->compilation_unit, decl->identifier);
+            struct token_location_information location = get_location_for_token(location_arena, decl->compilation_unit, decl->identifier);
             struct file *file = location.file;
             
             if(decl->type->dwarf_form_offset == 0){
@@ -1971,7 +1971,7 @@ void write_elf(struct string output_file_path, struct memory_arena *arena, struc
         struct string_list directories = zero_struct;
         struct string_list file_names = zero_struct;
         
-        struct string main_file_name = strip_file_path(cstring_to_string(globals.first_compilation_unit->main_file->absolute_file_path));
+        struct string main_file_name = strip_file_path(globals.first_compilation_unit->main_file->absolute_file_path);
         
         string_list_pool_add(&directories, scratch, globals.working_directory);
         string_list_pool_add(&file_names, scratch, main_file_name);
@@ -1985,11 +1985,10 @@ void write_elf(struct string output_file_path, struct memory_arena *arena, struc
             u64 count;
         } file_index_list = zero_struct;
         
-        for(smm file_index = 0; file_index < array_count(globals.file_table.data); file_index++){
-            struct file *node = globals.file_table.data[file_index];
-            if(!node) continue;
+        for(smm file_index = 0; file_index < globals.files.size; file_index++){
+            struct file *node = globals.files.data[file_index];
             
-            struct string absolute_file_path = string_from_cstring(node->absolute_file_path);
+            struct string absolute_file_path = node->absolute_file_path;
             struct string name = strip_file_path(absolute_file_path);
             struct string path = string(".");
             if(name.size < absolute_file_path.size){
@@ -3642,7 +3641,7 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
     {
         struct string file_name = zero_struct;
         if(globals.first_compilation_unit && globals.first_compilation_unit->main_file){
-            file_name = strip_file_path(string_from_cstring(globals.first_compilation_unit->main_file->absolute_file_path));
+            file_name = strip_file_path(globals.first_compilation_unit->main_file->absolute_file_path);
         }
         
         push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, file_name, STB_LOCAL, STT_FILE, SHN_ABS, 0, 0);

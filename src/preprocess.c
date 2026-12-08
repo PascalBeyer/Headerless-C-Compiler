@@ -1555,7 +1555,7 @@ func struct token *expand_define(struct context *context, struct token *token_to
                 token->location_index  = macro_expansion_record->macro_expansion_index;
                 
                 if(define->builtin_define_type == BUILTIN_DEFINE___FILE__){
-                    struct string file_name = strip_file_path(string_from_cstring(macro_expansion_record->file->absolute_file_path));
+                    struct string file_name = strip_file_path(macro_expansion_record->file->absolute_file_path);
                     
                     struct string quoted_format_string = push_format_string(context->arena, "\"%.*s\"", file_name.size, file_name.data);
                     
@@ -2239,271 +2239,7 @@ struct string parse_include_string_after_it_has_been_preprocessed(struct context
     return file_name;
 }
 
-func struct file *load_or_get_source_file_by_absolute_path(struct context *context, char *absolute_file_path, smm file_size, int is_system_include){
-    
-    smm file_name_hash = string_djb2_hash(string_from_cstring(absolute_file_path));
-    
-    struct temporary_memory temp = begin_temporary_memory(context->arena); // @cleanup: Is this really what we want to do?
-    
-    struct file *file = push_uninitialized_struct(context->arena, struct file); // @note: No need to zero, 'arena' never has any non-zero bytes.
-    file->absolute_file_path = absolute_file_path;
-    file->is_system_include  = is_system_include;
-    atomic_store(int, file->in_progress, true);
-    
-    for(s32 table_index = 0; table_index < array_count(globals.file_table.data); table_index++){
-        s32 index = (table_index + file_name_hash) & (array_count(globals.file_table.data) - 1);
-        
-        struct file *other = globals.file_table.data[index];
-        
-        if(!other){
-            if(atomic_compare_and_swap(&globals.file_table.data[index], file, null) == null){
-                // 
-                // We are the ones who inserted this file!
-                // So load it from the disk.
-                // 
-                file->file_index = index;
-                smm size = atomic_postincrement(&globals.file_table.size);
-                (void)size;
-                // @cleanup report error on too many includes?
-                
-                solidify_temporary_memory(temp);
-                break;
-            }
-            other = globals.file_table.data[index];
-            assert(other);
-        }
-        
-        if(cstring_match(absolute_file_path, other->absolute_file_path)){
-            
-            // Wait for the file to be done.
-            while(atomic_load(smm, other->in_progress) == true) _mm_pause();
-            
-            memset(file, 0, sizeof(*file));
-            end_temporary_memory(temp);
-            return other;
-        }
-    }
-    
-    begin_counter(context, load_file);
-    
-    // :padded_file_size
-    // 
-    // @WARNING: We have to add 128 padding bytes as we are using 'hash_md5_inplace' in coff_writer.c
-    // 
-    smm pad_size = 128;
-    smm padded_file_size;
-    u8 *file_buffer;
-    
-    struct os_file os_file;
-    if(absolute_file_path[0] == '-' && absolute_file_path[1] == 0){
-        os_file = os_read_stdin();
-        if(os_file.file_does_not_exist){
-            report_error(context, 0, "Error: Could not read from stdin.");
-            goto end;
-        }
-        
-        file_size = os_file.size;
-        padded_file_size = file_size + pad_size;
-        file_buffer = os_file.data;
-    }else{
-#ifndef _WIN32
-        // On linux file_size might not be set yet, because the file iterator does not set it...
-#ifdef FUZZING
-        if(!file_size) file_size = os_load_file_fuzzing(absolute_file_path, 0, 0).size;
-#else
-        if(!file_size) file_size = os_load_file(absolute_file_path, 0, 0).size;
-#endif
-#endif
-        
-        padded_file_size = file_size + pad_size;
-        file_buffer = push_uninitialized_data(context->arena, u8, padded_file_size);
-        
-#ifdef FUZZING
-        os_file = os_load_file_fuzzing(absolute_file_path, file_buffer, padded_file_size);
-#else
-        os_file = os_load_file(absolute_file_path, file_buffer, padded_file_size);
-#endif
-    }
-    // 
-    // Clear the added padding, this will *really* zero-terminate the file.
-    // 
-    // memset(buf + file_size, 0, pad_size); 
-    // 
-    // @note: We do not have to clear the padding, as we never deallocate from 'arena'.
-    // 
-    
-    end_counter(context, load_file);
-    
-    if(os_file.amount != file_size){
-        report_error(context, 0, "Error: File '%s' changed during compilation.", absolute_file_path);
-        goto end;
-    }
-    
-    file->os_file = os_file;
-    file->amount_of_times_included = 0;
-    
-    // :newline_at_the_end_of_the_file
-    // 
-    // Put a newline at the very end of the file, this makes sure directives do not have to 
-    // worry about end of file.
-    // Put another newline there, so we don't have to worry about backslashes ruining our fun.
-    file_buffer[file_size] = '\n';
-    file_buffer[file_size + 1] = '\n';
-    file_buffer[file_size + 2] = '\n'; // e.g: "\
-    
-    struct string file_contents = {
-        .data = os_file.data,
-        .size = os_file.size + 3,
-    };
-    
-    // 
-    // BOM (Byte Order Mark) handling.
-    // 
-    if(file_buffer[0] == 0xEF && file_buffer[1] == 0xBB && file_buffer[2] == 0xBF){
-        // UTF8-BOM
-        file_contents.data += 3;
-        file_contents.size -= 3;
-    }else if((file_buffer[0] == 0xEF && file_buffer[1] == 0xFF) || (file_buffer[0] == 0xFF && file_buffer[1] == 0xFE)){
-        // Big Endian UTF16
-        report_error(context, 0, "Error: File '%s' starts with a UTF-16 Byte Order Mark. UTF-16 source files are not supported at this point.", absolute_file_path);
-        goto end;
-    }
-    
-    file->contents = file_contents;
-    file->tokens = tokenize_raw(context, file_contents);
-    
-    end:
-    atomic_store(int, file->in_progress, false);
-    
-    return file;
-}
-
-// If the last include is null, this is called as a last resort in `get_or_load_file_for_include_string` otherwise it is called from #include_next.
-func struct file *get_or_load_file_by_walking_system_include_directories(struct context *context, struct string include_string, struct file *include_next){
-    
-    int found_last = (include_next == null); 
-    
-    for(struct string_list_node *node = globals.system_include_directories.list.first; node; node = node->next){
-        
-        struct string directory = node->string;
-        
-        if(!found_last){
-            // 
-            // Check if 'include_next->absolute_file_path' starts with 'node->string'.
-            // 
-            char *include_next_file_path = include_next->absolute_file_path;
-            
-            int skip = false;
-            
-            for(smm index = 0; index < directory.size && include_next_file_path[index]; index++){
-                if(directory.data[index] != include_next_file_path[index]){
-                    skip = true;
-                    break;
-                }
-            }
-            
-            if(!skip) found_last = true;
-            continue;
-        }
-        
-        struct string path = concatenate_file_paths(&context->scratch, directory, include_string);
-        struct os_file dummy = os_load_file((char *)path.data, 0, 0);
-        if(!dummy.file_does_not_exist){
-            return load_or_get_source_file_by_absolute_path(context, push_cstring_from_string(context->arena, path), dummy.size, /*is_system_include*/1);
-        }
-    }
-    
-    return null;
-}
-
-func struct file *get_or_load_file_for_include_string(struct context *context, struct token *directive, struct string include_string, int is_system_include){
-    
-    include_string = push_zero_terminated_string_copy(context->arena, include_string);
-    
-#if _WIN32
-    hacky_canonicalize_file_for_case_insensitivity(&include_string);
-#endif
-    
-    struct file *file = null;
-    
-    if(!is_system_include){
-        
-        //
-        // First check relative to this file.
-        //
-        struct file *parent_file = token_get_file(context->current_compilation_unit, directive);
-        
-        // For the purposes of reporting warnings we want to treat ""-includes in system include files the same as system includes.
-        if(parent_file->is_system_include) is_system_include = true;
-        
-        struct string path = strip_file_name(string_from_cstring(parent_file->absolute_file_path));
-        struct string absolute_file_path = canonicalize_slashes(concatenate_file_paths(&context->scratch, path, include_string));
-        struct os_file dummy = os_load_file((char *)absolute_file_path.data, 0, 0);
-        if(!dummy.file_does_not_exist){
-            // 
-            // The include was a relative ""-include.
-            // 
-            
-            file = load_or_get_source_file_by_absolute_path(context, push_cstring_from_string(context->arena, absolute_file_path), dummy.size, is_system_include);
-        }else{
-            report_warning(context, WARNING_relative_include_is_treated_as_system_include, directive, "This \"\"-Include was not found relative to the source file \"%s\" and is therefore treated as a <>-Include. Include string is \"%.*s\".", parent_file->absolute_file_path, include_string.size, include_string.data);
-        }
-    }
-    
-    if(!file){
-        // 
-        // This is either a <>-include, or it failed the relative lookup.
-        // 
-        
-        smm capacity = globals.system_include_table.capacity;
-        struct system_include_file_entry *entries = globals.system_include_table.entries;
-        
-        u64 hash = string_djb2_hash(include_string);
-        
-        struct system_include_file_entry *entry = null;
-        
-        for(smm table_index = 0; table_index < capacity; table_index++){
-            smm index = (hash + table_index) & (capacity - 1);
-            
-            if(!entries[index].absolute_file_path) break;
-            
-            if(string_match(entries[index].include_string, include_string)){
-                entry = &entries[index];
-                break;
-            }
-        }
-        
-        if(!entry){
-            // 
-            // Weapon of last resort, try to look it up by walking the system_include_directories.
-            // This has to be here for system includes that contain '..' in their path or '//' or something else non-cannonical.
-            // 
-            return get_or_load_file_by_walking_system_include_directories(context, include_string, /*include_next*/null);
-        }
-        
-        
-        if(entry->in_progress == 0){
-            // 
-            // The file is not yet loaded, try to load it.
-            // 
-            
-            if(atomic_compare_and_swap_smm(&entry->in_progress, 1, 0) == 0){
-                // 
-                // We are the ones who are supposed to load the file.
-                // 
-                entry->file = load_or_get_source_file_by_absolute_path(context, entry->absolute_file_path, entry->file_size, is_system_include);
-            }
-        }
-        
-        // Wait for the file to be done.
-        while(atomic_load(smm, entry->in_progress) == 1) _mm_pause();
-        
-        file = entry->file;
-    }
-    
-    return file;
-}
-
+#include "directory_tree.c"
 
 //_____________________________________________________________________________________________________________________
 // static if evaluation
@@ -2703,12 +2439,13 @@ func s64 static_if_evaluate(struct context *context){
                 struct string file_name = parse_include_string_after_it_has_been_preprocessed(context, test, &is_system_include);
                 
                 // @note: I assume that you will include the thing if you use __has_include on it... so we already load the thing here.
-                struct file *file = get_or_load_file_for_include_string(context, test, file_name, is_system_include);
+                struct directory_node *directory_node = context->include_stack.nodes[context->include_stack.size-1].file->directory;
+                struct file *file = get_or_load_file_for_include_string(context, directory_node, file_name, is_system_include);
                 
                 value = (file != null);
                 is_unsigned = 0;
                 
-                if(got_paren) expect_token(context, TOKEN_closed_paren, "Expected a ')' after '__has_include(<include-string>");
+                if(got_paren) expect_token(context, TOKEN_closed_paren, "Expected a ')' after '__has_include(<include-string>'.");
                 
                 if(context->should_exit_statement) return 0;
             }else if(string_match(token_get_string(test), string("__has_attribute"))){
@@ -3063,7 +2800,7 @@ func void maybe_push_file_to_include_stack(struct context *context, struct file 
     
     if(!skip_include){
         if(globals.cli_options.show_includes){
-            print("Note: including file: %s\n", file->absolute_file_path);
+            print("Note: including file: %.*s\n", file->absolute_file_path.size, file->absolute_file_path.data);
         }
         
         //
@@ -3089,17 +2826,50 @@ struct static_if_stack_node{
 };
 
 // @note: if we left the tokens in a linked list of buckets, we would not have to copy them
-func struct token_array file_tokenize_and_preprocess(struct context *context, struct string initial_absolute_file_path, smm file_size){
+func struct token_array file_tokenize_and_preprocess(struct context *context, struct directory_node *root_file_directory, struct string root_file_name){
     
     context->counter_define_value = 0;
     
-    if(globals.cli_options.show_includes){
-        print("\n%.*s\n", initial_absolute_file_path.size, initial_absolute_file_path.data);
-    }
-    
     struct compilation_unit *current_compilation_unit = context->current_compilation_unit;
     
-    struct file *main_file = load_or_get_source_file_by_absolute_path(context, (char *)initial_absolute_file_path.data, file_size, false);
+    struct file *main_file;
+    if(root_file_directory == globals.stdin_directory){
+        // Special case for stdin.
+        struct os_file os_file = os_read_stdin();
+        if(os_file.file_does_not_exist){
+            report_error(context, 0, "Error: Could not read from stdin.");
+            return (struct token_array){0};
+        }
+        
+        u64 file_size = os_file.size;
+        u8 *buffer = os_file.data;
+        u8 *padding = buffer + os_file.size;
+        padding[0] = '\n';
+        padding[1] = '\n';
+        padding[2] = '\n';
+        
+        struct string file_contents = {
+            .data = buffer,
+            .size = file_size + 3,
+        };
+        
+        struct file *file = push_struct(context->arena, struct file);
+        file->absolute_file_path = root_file_name;
+        file->contents  = file_contents;
+        file->tokens    = tokenize_raw(context, file_contents);
+        file->directory = root_file_directory;
+        file->os_file.memory = buffer;
+        file->os_file.size = file_size;
+        
+        main_file = file;
+    }else{
+        main_file = directory_tree_load_file(context, root_file_directory, root_file_name);
+    }
+    
+    if(globals.cli_options.show_includes){
+        print("\n%.*s\n", main_file->absolute_file_path.size, main_file->absolute_file_path.data);
+    }
+    
     atomic_preincrement(&main_file->amount_of_times_included);
     current_compilation_unit->main_file = main_file;
     
@@ -3133,7 +2903,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
     // 
     // Push the predefined tokens as the first thing to be parsed!.
     // 
-    push_to_include_stack(context, globals.predefined_tokens, globals.file_table.invalid_file, -1, 0);
+    push_to_include_stack(context, globals.predefined_tokens, &globals.invalid_file, -1, 0);
     
     struct memory_arena *scratch = &context->scratch;
     
@@ -3275,7 +3045,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             int is_system_include = false;
                             struct string file_name = parse_include_string_after_it_has_been_preprocessed(context, postponed_directive.directive, &is_system_include);
                             
-                            struct file *file = get_or_load_file_for_include_string(context, postponed_directive.directive, file_name, is_system_include);
+                            struct file *file = get_or_load_file_for_include_string(context, include_file->directory, file_name, is_system_include);
                             if(!file){
                                 report_error(context, postponed_directive.directive, "'%.*s' include file not found.", file_name.size, file_name.data);
                                 goto end;
@@ -4384,7 +4154,8 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             }
                             got_newline = true;
                             
-                            struct file *file = get_or_load_file_for_include_string(context, &directive, file_name, is_system_include);
+                            struct directory_node *directory = context->include_stack.nodes[context->include_stack.size-1].file->directory;
+                            struct file *file = get_or_load_file_for_include_string(context, directory, file_name, is_system_include);
                             if(!file){
                                 report_error(context, &directive, "'%.*s' include file not found.", file_name.size, file_name.data);
                                 goto end;
@@ -4426,7 +4197,19 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         
                         struct file *parent_file = token_get_file(current_compilation_unit, &directive);
                         
-                        struct file *next_include = get_or_load_file_by_walking_system_include_directories(context, file_name, parent_file);
+                        int parent_found = 0;
+                        struct file *next_include = null;
+                        
+                        for(smm index = 0; index < globals.include_directory_roots.count; index++){
+                            struct directory_node *system_include_directory = globals.include_directory_roots.data[index];
+                            struct file *file = try_to_resolve_include_in_directory_tree(context, system_include_directory, file_name);
+                            if(file == parent_file){
+                                parent_found = 1;
+                            }else if(parent_found && file){
+                                next_include = file;
+                            }
+                        }
+                        
                         if(!next_include){
                             report_error(context, &directive, "'%.*s' include_next file not found.", file_name.size, file_name.data);
                             goto end;
@@ -4505,7 +4288,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         // 
                         // Currently, we are only supporting ""-embed, and we are not caching the files.
                         // 
-                        struct string path = strip_file_name(string_from_cstring(parent_file->absolute_file_path));
+                        struct string path = strip_file_name(parent_file->absolute_file_path);
                         struct string absolute_file_path = canonicalize_slashes(concatenate_file_paths(&context->scratch, path, file_name));
                         struct os_file file = load_file_into_arena((char *)absolute_file_path.data, context->arena);
                         
@@ -4719,8 +4502,8 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             struct string c_file = strip_prefix_and_quotes(token_get_string(&string_literal));
                             
                             struct file *parent_file = token_get_file(current_compilation_unit, &string_literal);
-                            struct string path = strip_file_name(string_from_cstring(parent_file->absolute_file_path));
-                            struct string absolute_file_path = canonicalize_slashes(concatenate_file_paths(&context->scratch, path, c_file));
+                            struct string path = strip_file_name(parent_file->absolute_file_path);
+                            struct string absolute_file_path = canonicalize_slashes(concatenate_file_paths(context->arena, path, c_file));
                             
                             static struct ticket_spinlock pragma_compilation_unit_spinlock = {0};
                             ticket_spinlock_lock(&pragma_compilation_unit_spinlock);
@@ -4739,7 +4522,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                                 if(dummy.file_does_not_exist){
                                     report_error(context, &pragma_directive, "File '%.*s' does not exist.", absolute_file_path.size, absolute_file_path.data);
                                 }else{
-                                    string_list_postfix(&globals.pragma_compilation_units, context->arena, absolute_file_path); // @note: This copies.
+                                    string_list_postfix_no_copy(&globals.pragma_compilation_units, context->arena, absolute_file_path);
                                     
                                     // 
                                     // Allocate a new compilation unit.
@@ -4756,13 +4539,12 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                                     globals.compilation_units.last->next = compilation_unit;
                                     globals.compilation_units.last = compilation_unit;
                                     
-                                    
                                     // 
                                     // This feels somewhat dumb.
                                     // 
                                     struct work_tokenize_file *work = push_struct(context->arena, struct work_tokenize_file);
-                                    work->absolute_file_path = push_zero_terminated_string_copy(context->arena, absolute_file_path);
-                                    work->file_size = dummy.size;
+                                    work->directory = get_directory_node_for_file_path(context, get_file_path(absolute_file_path));
+                                    work->file_name = get_file_name(absolute_file_path);
                                     work->compilation_unit = compilation_unit;
                                     
                                     struct work_queue_entry *work_entry = push_struct(context->arena, struct work_queue_entry);

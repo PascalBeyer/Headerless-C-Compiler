@@ -593,6 +593,7 @@ static void os_free_memory_all(void *memory_to_free, u64 size){
 ///////////////////////////////////////////////////////////////////////////
 
 __int64 _InterlockedCompareExchange64(__int64 volatile *_Destination, __int64 Exchange, __int64 Comparand);
+long _InterlockedCompareExchange(long volatile *_Destination, long Exchange, long Comparand);
 unsigned char _InterlockedCompareExchange128(__int64 volatile * _Destination, __int64 _ExchangeHigh, __int64 _ExchangeLow, __int64 * _ComparandResult);
 __int64 _InterlockedIncrement64(__int64 volatile * _Addend);
 __int64 _InterlockedDecrement64(__int64 volatile * _Addend);
@@ -623,6 +624,11 @@ func smm atomic_compare_and_swap_smm(smm *dest, smm source, smm comparand){
 func u64 atomic_compare_and_swap_u64(u64 *dest, u64 source, u64 comparand){
     return _InterlockedCompareExchange64((s64 *)dest, (s64)source, (s64)comparand);
 }
+
+func u64 atomic_compare_and_swap_u32(u32 *dest, u32 source, u32 comparand){
+    return _InterlockedCompareExchange((volatile long *)dest, (int)source, (int)comparand);
+}
+
 
 // returns 1 on success
 // returns 0 on fail and overrides *comparand with *dest
@@ -1103,6 +1109,86 @@ func struct parsed_command_line parse_command_line(char *command_line){
     return ret;
 }
 
+HANDLE os_create_event(void){
+    return CreateEventA(0, true, 0, 0);
+}
+
+void os_destroy_event(HANDLE event){
+    CloseHandle(event);
+}
+
+__declspec(dllimport) int __stdcall MultiByteToWideChar(UINT CodePage, DWORD dwFlags, const char *lpMultiByteStr, int cbMultiByte, wchar_t *lpWideCharStr, int cchWideChar);
+__declspec(dllimport) int __stdcall WideCharToMultiByte(UINT CodePage, DWORD dwFlags, const wchar_t *lpWideCharStr, int cchWideChar, char *lpMultiByteStr, int cbMultiByte, const char *lpDefaultChar, int *lpUsedDefaultChar);
+
+typedef LONG NTSTATUS;
+typedef u32 ACCESS_MASK;
+
+typedef struct _UNICODE_STRING{
+    USHORT Length;
+    USHORT MaximumLength;
+    wchar_t *Buffer;
+} UNICODE_STRING;
+
+typedef struct _OBJECT_ATTRIBUTES{
+    ULONG Length;
+    HANDLE RootDirectory;
+    UNICODE_STRING *ObjectName;
+    ULONG Attributes;
+    PVOID SecurityDescriptor;
+    PVOID SecurityQualityOfService;
+} OBJECT_ATTRIBUTES;
+
+typedef struct _IO_STATUS_BLOCK{
+    union{
+        NTSTATUS Status;
+        PVOID Pointer;
+    };
+    ULONG_PTR Information;
+} IO_STATUS_BLOCK;
+
+typedef struct _FILE_FULL_DIR_INFORMATION{
+    ULONG NextEntryOffset;
+    ULONG FileIndex;
+    LARGE_INTEGER CreationTime;
+    LARGE_INTEGER LastAccessTime;
+    LARGE_INTEGER LastWriteTime;
+    LARGE_INTEGER ChangeTime;
+    LARGE_INTEGER EndOfFile;
+    LARGE_INTEGER AllocationSize;
+    ULONG FileAttributes;
+    ULONG FileNameLength;
+    ULONG EaSize;
+    wchar_t FileName[1];
+} FILE_FULL_DIR_INFORMATION;
+
+__declspec(dllimport) NTSTATUS __stdcall NtCreateFile(HANDLE *FileHandle, ACCESS_MASK DesiredAccess, OBJECT_ATTRIBUTES *ObjectAttributes, IO_STATUS_BLOCK *IoStatusBlock, LARGE_INTEGER *AllocationSize, ULONG FileAttributes, ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength);
+__declspec(dllimport) NTSTATUS __stdcall NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, IO_STATUS_BLOCK *IoStatusBlock, PVOID FileInformation, ULONG Length, ULONG FileInformationClass, BOOLEAN ReturnSingleEntry, UNICODE_STRING *FileName, BOOLEAN RestartScan);
+
+HANDLE OpenHandleInDirectory(HANDLE Directory, char *Name, ACCESS_MASK DesiredAccess, u32 CreateOptions){
+    wchar_t WideName[4096];
+    int WideLength = MultiByteToWideChar(/*CP_ACP*/0, 0, Name, -1, WideName, array_count(WideName));
+    if(WideLength <= 0) return INVALID_HANDLE_VALUE;
+    
+    UNICODE_STRING UnicodeName = {
+        .Length = (USHORT)((WideLength - 1) * sizeof(wchar_t)),
+        .MaximumLength = (USHORT)(WideLength * sizeof(wchar_t)),
+        .Buffer = WideName,
+    };
+    
+    OBJECT_ATTRIBUTES ObjectAttributes = {
+        .Length = sizeof(ObjectAttributes),
+        .RootDirectory = Directory,
+        .ObjectName = &UnicodeName,
+        .Attributes = /*OBJ_CASE_INSENSITIVE*/0x40,
+    };
+    
+    IO_STATUS_BLOCK IoStatusBlock = zero_struct;
+    HANDLE Handle = INVALID_HANDLE_VALUE;
+    NTSTATUS Status = NtCreateFile(&Handle, DesiredAccess, &ObjectAttributes, &IoStatusBlock, null, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, /*FILE_OPEN*/1, CreateOptions, null, 0);
+    
+    if(Status < 0) return INVALID_HANDLE_VALUE;
+    return Handle;
+}
 
 int main(int argument_count, char **argument_values);
 
@@ -1119,12 +1205,4 @@ __declspec(noreturn) void _start(void) {
     ExitProcess((u32)exit_code);
 }
 
-
-HANDLE os_create_event(void){
-    return CreateEventA(0, true, 0, 0);
-}
-
-void os_destroy_event(HANDLE event){
-    CloseHandle(event);
-}
 

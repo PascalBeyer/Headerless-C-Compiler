@@ -2298,14 +2298,13 @@ string_lexically_smaller( \
         
         smm string_count = 0;
         
-        for(smm file_index = 0; file_index < array_count(globals.file_table.data); file_index++){
-            struct file *node = globals.file_table.data[file_index];
-            if(!node) continue;
+        for(smm file_index = 0; file_index < globals.files.size; file_index++){
+            struct file *node = globals.files.data[file_index];
             
             // Patch up the string to have windows slashes.
             // This is needed for WinDbg to work correctly.
             smm size = 0;
-            for(char *c = node->absolute_file_path; *c; c++){
+            for(char *c = (char *)node->absolute_file_path.data; *c; c++){
                 if(*c == '/') *c = '\\';
                 size += 1;
             }
@@ -2317,7 +2316,7 @@ string_lexically_smaller( \
             node->offset_in_names = (u32)(arena_current(&names_stream) - string_buffer_start);
             
             u8 *name = push_data(&names_stream, u8, size);
-            memcpy(name, node->absolute_file_path, size);
+            memcpy(name, (char *)node->absolute_file_path.data, size);
             *push_struct(&names_stream, u8) = 0;
         }
         
@@ -2405,16 +2404,15 @@ string_lexically_smaller( \
         
         u32 main_file_ipi = 0;
         
-        for(smm file_index = 0; file_index < array_count(globals.file_table.data); file_index++){
-            struct file *node = globals.file_table.data[file_index];
-            if(!node) continue;
+        for(smm file_index = 0; file_index < globals.files.size; file_index++){
+            struct file *node = globals.files.data[file_index];
             
             if(node == globals.compilation_units.first->main_file) main_file_ipi = id_index_at;
             
             begin_id_record(0x1605); // LF_STRING_ID
             
             *push_struct(&ipi_stream, u32) = 0; // "ID to list of sub-string IDs"
-            push_zero_terminated_string_copy(&ipi_stream, string_from_cstring(node->absolute_file_path));
+            push_zero_terminated_string_copy(&ipi_stream, node->absolute_file_path);
             
             end_id_record();
         }
@@ -2851,7 +2849,7 @@ string_lexically_smaller( \
                 //char ObjFileName[];
             } *module = push_struct(&dbi_stream, struct dbi_module_info);
             module->module_symbol_stream_index = STREAM_module_zero;
-            module->amount_of_source_files = (u16)globals.file_table.size;
+            module->amount_of_source_files = (u16)globals.files.size;
             
             const struct section_contribution_entry invalid_section_contribution_entry = {
                 .section_id = -1,
@@ -2986,7 +2984,7 @@ string_lexically_smaller( \
             // module indices seem to be  [0, ... , amount_of_modules - 1]
             // 
             
-            smm amount_of_source_files = globals.file_table.size;
+            smm amount_of_source_files = globals.files.size;
             
             *push_struct(&dbi_stream, u16) = /*amount_of_modules*/1;
             *push_struct(&dbi_stream, u16) = /*amount_of_source_files_u16*/(u16)min_of(amount_of_source_files, u16_max);
@@ -2995,13 +2993,12 @@ string_lexically_smaller( \
             
             u32 *source_file_offsets = push_uninitialized_data(&dbi_stream, u32, amount_of_source_files);
             
-            for(smm table_index = 0, offset_at = 0, file_index = 0; table_index < array_count(globals.file_table.data); table_index++){
-                struct file *node = globals.file_table.data[table_index];
-                if(!node) continue;
+            for(smm table_index = 0, offset_at = 0, file_index = 0; table_index < globals.files.size; table_index++){
+                struct file *node = globals.files.data[table_index];
                 
                 source_file_offsets[file_index++] = (u32)offset_at;
                 
-                struct string absolute_file_path = string_from_cstring(node->absolute_file_path);
+                struct string absolute_file_path = node->absolute_file_path;
                 push_zero_terminated_string_copy(&dbi_stream, absolute_file_path);
                 offset_at += absolute_file_path.size + 1;
             }

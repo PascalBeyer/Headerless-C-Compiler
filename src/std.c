@@ -4,6 +4,7 @@
 
 #ifdef __GNUC__
 #include <emmintrin.h>
+#include <nmmintrin.h>
 #endif
 
 #if defined(__clang__) || defined(__GNUC__)

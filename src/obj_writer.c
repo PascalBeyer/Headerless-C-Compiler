@@ -1028,9 +1028,8 @@ void codeview_push_debug_s_file_checksums(struct memory_arena *arena){
     u32 *subsection_size = push_struct(arena, u32);
     
     u8 *section_start = arena_current(arena);
-    for(smm file_index = 0; file_index < array_count(globals.file_table.data); file_index++){
-        struct file *file = globals.file_table.data[file_index];
-        if(!file) continue;
+    for(smm file_index = 0; file_index < globals.files.size; file_index++){
+        struct file *file = globals.files.data[file_index];
         
         file->offset_in_f4 = (u32)(arena_current(arena) - section_start);
         
@@ -2134,13 +2133,12 @@ void write_obj(struct string output_file_path, struct memory_arena *arena, struc
             u8 *string_table_start = arena_current(arena);
             *push_struct(arena, u8) = 0; // The empty string, always present.
             
-            for(smm file_index = 0; file_index < array_count(globals.file_table.data); file_index++){
-                struct file *file = globals.file_table.data[file_index];
-                if(!file) continue;
+            for(smm file_index = 0; file_index < globals.files.size; file_index++){
+                struct file *file = globals.files.data[file_index];
                 
                 file->offset_in_names = (u32)(arena_current(arena) - string_table_start);
                 
-                struct string string = push_zero_terminated_string_copy(arena, string_from_cstring(file->absolute_file_path));
+                struct string string = push_zero_terminated_string_copy(arena, file->absolute_file_path);
                 for(smm index = 0; index < string.size; index++){
                     if(string.data[index] == '/') string.data[index] = '\\';
                 }

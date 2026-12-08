@@ -25,8 +25,8 @@ struct parse_work{
 };
 
 struct work_tokenize_file{
-    struct string absolute_file_path;
-    smm file_size;
+    struct directory_node *directory;
+    struct string file_name;
     struct compilation_unit *compilation_unit;
 };
 
@@ -258,9 +258,9 @@ func enum ast_kind *ast_table_get(struct ast_table *table, struct atom atom){
 struct file{
     struct os_file os_file; // Used for hashing
     struct string contents;
-    char *absolute_file_path;
+    struct string absolute_file_path;
+    struct directory_node *directory;
     
-    s32 file_index;
     int is_system_include;
     
     int in_progress;
@@ -413,7 +413,20 @@ static struct{
     
     struct ast_function *entry_point;
     
-    struct string_list system_include_directories;     // full paths
+    struct string_list system_include_directories; // full paths
+    
+    struct{
+        struct directory_node **data;
+        smm count;
+    } include_directory_roots;
+    struct directory_node *root_directory;
+    struct directory_node *stdin_directory;
+    
+    struct{
+        struct file **data;
+        smm capacity;
+        smm size;
+    } files;
     
     union{
         struct compilation_unit{
@@ -520,27 +533,6 @@ static struct{
     
     // Global run time structures (have to be thead aware).
     
-    struct{
-        struct file *invalid_file; // 'file_index = -1' is the invalid file, used for predefined tokens.
-        struct file *data[0x10000];
-        smm size;
-    } file_table;
-    
-    struct {
-        struct system_include_file_entry{
-            struct string include_string;  // the/file.h (for including <the/file.h> or "the/file.h".
-            char *absolute_file_path;      // C:/path/to/include/the/file.h
-            smm file_size;
-            union{
-                struct file *file;  // 0, then 1, then the pointer to the file.
-                smm in_progress;
-            };
-        } *entries;
-        
-        smm capacity;
-        smm count;
-    } system_include_table;
-    
     b32 an_error_has_occurred;
     
     // @cleanup: Maybe put cacheline sized pad around these global structures?
@@ -551,8 +543,9 @@ static struct{
     struct work_queue work_queue_emit_code;
     HANDLE wake_event;
     
-    // constant global stuff
     struct file invalid_file;
+    
+    // constant global stuff
     struct atom keyword_cdecl;
     struct atom keyword_stdcall;
     
@@ -2931,7 +2924,11 @@ func void worker_preprocess_file(struct context *context, struct work_queue_entr
     struct work_tokenize_file *work_tokenize_file = cast(struct work_tokenize_file *)work->data;
     context->current_compilation_unit = work_tokenize_file->compilation_unit;
     
-    if(!globals.cli_options.quiet) print("   [%lld] %.*s\n", context->current_compilation_unit->index, work_tokenize_file->absolute_file_path.size, work_tokenize_file->absolute_file_path.data);
+    if(!globals.cli_options.quiet){
+        struct string absolute = work_tokenize_file->directory->absolute_file_path;
+        struct string relative = work_tokenize_file->file_name;
+        print("   [%lld] %.*s/%.*s\n", context->current_compilation_unit->index, absolute.size, absolute.data, relative.size, relative.data);
+    }
     
     {
         memset(&context->define_table, 0, sizeof(context->define_table));
@@ -3008,7 +3005,7 @@ func void worker_preprocess_file(struct context *context, struct work_queue_entr
     sll_clear(context->pragma_once_file_list);
     
     begin_counter(context, tokenize_and_preprocess);
-    struct token_array tokenized_file = file_tokenize_and_preprocess(context, work_tokenize_file->absolute_file_path, work_tokenize_file->file_size);
+    struct token_array tokenized_file = file_tokenize_and_preprocess(context, work_tokenize_file->directory, work_tokenize_file->file_name);
     end_counter(context, tokenize_and_preprocess);
     
     context->current_compilation_unit->tokens = tokenized_file;
@@ -3097,7 +3094,10 @@ func void worker_preprocess_file(struct context *context, struct work_queue_entr
         
         if(globals.cli_options.EP){
             char buffer[0x100];
-            int length = snprintf(buffer, sizeof(buffer), "%.*s\n", (int)work_tokenize_file->absolute_file_path.size, work_tokenize_file->absolute_file_path.data);
+            struct string absolute = work_tokenize_file->directory->absolute_file_path;
+            struct string relative = work_tokenize_file->file_name;
+            
+            int length = snprintf(buffer, sizeof(buffer), "%.*s/%.*s\n", (int)absolute.size, absolute.data, (int)relative.size, relative.data);
             
             os_file_write(stderr, buffer, (u32)length);
         }
@@ -3125,7 +3125,7 @@ func void worker_preprocess_file(struct context *context, struct work_queue_entr
                 
                 
                 if(!globals.skip_line_directives && location.file != last_location.file){
-                    char *filename = location.file->absolute_file_path;
+                    char *filename = (char *)location.file->absolute_file_path.data;
                     struct string line_directive = push_format_string(&context->scratch, "#line %u \"%s\"\n", location.line, filename);
                     
                     // @hack: remove the zero-terminator.
@@ -3653,11 +3653,6 @@ func void worker_parse_function(struct context *context, struct work_queue_entry
     struct parse_work *parse_work = cast(struct parse_work *)work->data;
     context->current_compilation_unit = parse_work->compilation_unit;
     
-    // @WARNING: 'function->base.token' is not necessarly the token you might expect, because predefines
-    //           might be first when we register the token. @cleanup: maybe we should adjust the token?
-    //           If you want to conditional breakpoint on some line, for now use scope->base.line instead.
-    //           Its token is the '{' that begins the body of the function.      16.05.2021
-    
     struct ast_function *function = parse_work->function;
     assert(function->kind == IR_function);
     context->current_function = function;
@@ -3669,9 +3664,13 @@ func void worker_parse_function(struct context *context, struct work_queue_entry
     {   // 
         // Estimate the amount of lines in the function. :function_line_information
         // 
+        
+        struct token *initializer_token = get_initializer_token(&function->as_decl);
+        get_location_for_token(context->arena, context->current_compilation_unit, initializer_token); // Ensure the line table is allocated for this token.
+        
         smm amount_of_lines = 8;
-        struct token *first_token = parse_work->tokens.data;
-        struct token *last_token = parse_work->tokens.data + parse_work->tokens.size - 1;
+        struct token *first_token = initializer_token;
+        struct token *last_token  = parse_work->tokens.data + parse_work->tokens.size - 1;
         if(first_token->location_index == last_token->location_index){
             amount_of_lines = get_location_for_token(context->arena, context->current_compilation_unit, last_token).line - get_location_for_token(context->arena, context->current_compilation_unit, first_token).line + 1;
         }
@@ -4293,6 +4292,17 @@ int main(int argc, char *argv[]){
     }
     #endif
     
+    {
+        struct directory_node *root_node = push_struct(context->arena, struct directory_node);
+        root_node->sub_directories.data = push_uninitialized_data(context->arena, struct directory_entry, 8);
+        root_node->sub_directories.capacity = 8;
+        
+        globals.root_directory = root_node;
+        
+        globals.files.data = push_uninitialized_data(context->arena, struct file *, 128);
+        globals.files.capacity = 128;
+    }
+    
     // 
     // Deduce the files we have to parse.
     // The files parsed in are expected to be '.c', '.lib', '.obj', '.dll', '.exe',
@@ -4387,11 +4397,11 @@ int main(int argc, char *argv[]){
                 }
                 
                 struct work_tokenize_file *work = push_struct(arena, struct work_tokenize_file);
-                work->absolute_file_path = file_path;
-                work->file_size = file.size;
+                work->directory = get_directory_node_for_file_path(context, path_without_file);
+                work->file_name = push_zero_terminated_string_copy(arena, file_name);
                 
                 struct work_queue_entry *work_entry = push_struct(arena, struct work_queue_entry);
-                work_entry->data  = work;
+                work_entry->data = work;
                 
                 sll_push_back(files_to_parse, work_entry);
                 files_to_parse.amount += 1;
@@ -4419,8 +4429,8 @@ int main(int argc, char *argv[]){
             }
             
             struct work_tokenize_file *work = push_struct(arena, struct work_tokenize_file);
-            work->absolute_file_path = path;
-            work->file_size = file.size;
+            work->directory = get_directory_node_for_file_path(context, get_file_path(path));
+            work->file_name = get_file_name(path);
             
             struct work_queue_entry *work_entry = push_struct(arena, struct work_queue_entry);
             work_entry->data  = work;
@@ -4432,15 +4442,20 @@ int main(int argc, char *argv[]){
     
     if(globals.cli_options.add_stdin){
         
+        struct directory_node *node = push_struct(context->arena, struct directory_node);
+        node->is_populated = 1;
+        globals.stdin_directory = node;
+        
         struct work_tokenize_file *work = push_struct(arena, struct work_tokenize_file);
-        work->absolute_file_path = string("-");
-        work->file_size = 0;
+        work->file_name = string("-");
+        work->directory = node;
         
         struct work_queue_entry *work_entry = push_struct(arena, struct work_queue_entry);
         work_entry->data = work;
         
         sll_push_back(files_to_parse, work_entry);
         files_to_parse.amount += 1;
+        
     }
     
     if(sll_is_empty(files_to_parse)){
@@ -4801,6 +4816,15 @@ int main(int argc, char *argv[]){
     
     string_list_prefix(&globals.system_include_directories, arena, concatenate_file_paths(arena, strip_file_name(compiler_path), string("/implicit/include")));
     
+    {
+        struct string_list_node *node = globals.system_include_directories.list.first;
+        globals.include_directory_roots.data  = push_uninitialized_data(arena, struct directory_node *, globals.system_include_directories.amount_of_strings);
+        globals.include_directory_roots.count = globals.system_include_directories.amount_of_strings;
+        for(smm index = 0; index < globals.include_directory_roots.count; index++, node = node->next){
+            globals.include_directory_roots.data[index] = get_directory_node_for_file_path(context, node->string);
+        }
+    }
+    
     {  // :init_globals :globals init globals
         
         
@@ -4871,9 +4895,7 @@ globals.typedef_##postfix = (struct ast_type){                                  
         globals.typedef_m128 = (struct ast_vector_type){.base = { .kind = AST_vector_type, .size = 16, .alignment = 16}, .base_type = &globals.typedef_s64};
         globals.typedef_m256 = (struct ast_vector_type){.base = { .kind = AST_vector_type, .size = 32, .alignment = 32}, .base_type = &globals.typedef_s64};
         
-        globals.invalid_file.absolute_file_path = "*predefined token*";
-        globals.invalid_file.file_index = -1;
-        globals.file_table.invalid_file = &globals.invalid_file;
+        globals.invalid_file.absolute_file_path = string("*predefined token*");
         {
             struct string_list predefines = {0};
             
@@ -5068,7 +5090,7 @@ globals.typedef_##postfix = (struct ast_type){                                  
             }
             
             struct string predefines_string = string_list_flatten(predefines, arena);
-            globals.file_table.invalid_file->contents = predefines_string;
+            globals.invalid_file.contents = predefines_string;
             globals.predefined_tokens = tokenize_raw(context, predefines_string);
         }
         
@@ -5509,135 +5531,6 @@ globals.typedef_##postfix = (struct ast_type){                                  
         print("\n");
     }
     
-#if _WIN32
-    {
-        smm capacity = 0x8;
-        smm count    = 0;
-        
-        struct system_include_file_entry *entries = push_data(arena, struct system_include_file_entry, capacity);
-        
-        for(struct string_list_node *node = globals.system_include_directories.list.first; node; node = node->next){
-            
-            struct file_path_entry{
-                struct file_path_entry *next;
-                struct string file_path;
-            } initial_directory = {
-                .file_path = node->string,
-            };
-            
-            struct file_path_entry *directory_list = &initial_directory;
-            
-            while(directory_list){
-                // 
-                // Pop the path off of the 'directory_list'.
-                // 
-                struct string directory_path = directory_list->file_path;
-                directory_list = directory_list->next;
-                
-                // 
-                // Build the 'SearchBuffer' as "<directory_path>\*".
-                // 
-                char SearchBuffer[MAX_PATH];
-                if(directory_path.size + 3 >= MAX_PATH){
-                    // @cleanup:
-                    print("WARNING: Directory path '%.*s' exceeds MAX_PATH. Ignoring it.\n", directory_path.size, directory_path.data);
-                    continue;
-                }
-                
-                memcpy(SearchBuffer, directory_path.data, directory_path.size);
-                SearchBuffer[directory_path.size + 0] = '/';
-                SearchBuffer[directory_path.size + 1] = '*';
-                SearchBuffer[directory_path.size + 2] = 0;
-                
-                struct os_file_iterator file_iterator = os_file_iterator_initialize(SearchBuffer);
-                
-                if(!os_file_iterator_valid(&file_iterator)) continue; // I don't think this can happen.
-                
-                do{
-                    struct string file_name = os_file_iterator_get(&file_iterator);
-                    
-                    if(os_file_iterator_is_directory(&file_iterator)){
-                        if(string_match(file_name, string(".")) || string_match(file_name, string(".."))){
-                            continue;
-                        }
-                        
-                        // 
-                        // If its a directory, allocate a new path and push it to the 'directory_list'.
-                        // The new path is of the form <directory_path>\<FileName>
-                        // 
-                        
-                        struct file_path_entry *new_directory_entry = push_struct(arena, struct file_path_entry);
-                        new_directory_entry->file_path = push_format_string(arena, "%.*s/%.*s", directory_path.size, directory_path.data, file_name.size, file_name.data);
-                        new_directory_entry->next = directory_list;
-                        directory_list = new_directory_entry;
-                        
-                        continue;
-                    }
-                    
-                    // 
-                    // Check that the FileName ends in '.h'.
-                    // 
-                    // if((file_name_length < 2) || (FileName[file_name_length-1] != 'h') || (FileName[file_name_length-2] != '.')){ continue;}
-                    
-                    if(2 * count > capacity){
-                        struct system_include_file_entry *new_entries = push_data(arena, struct system_include_file_entry, 2 * capacity);
-                        
-                        // Copy the hash table.
-                        for(smm entry_index = 0; entry_index < capacity; entry_index++){
-                            if(entries[entry_index].absolute_file_path == null) continue;
-                            
-                            smm hash = string_djb2_hash(entries[entry_index].include_string);
-                            
-                            for(smm table_index = 0; table_index < 2 * capacity; table_index++){
-                                smm index = (hash + table_index) & (2 * capacity - 1);
-                                
-                                if(!new_entries[index].absolute_file_path){
-                                    new_entries[index] = entries[entry_index];
-                                    break;
-                                }
-                            }
-                        }
-                        
-                        entries = new_entries;
-                        capacity *= 2;
-                    }
-                    
-                    struct string absolute_file_path = push_format_string(arena, "%.*s/%.*s", directory_path.size, directory_path.data, file_name.size, file_name.data);
-                    struct string include_string     = create_string(absolute_file_path.data + (node->string.amount + 1), absolute_file_path.size - (node->string.amount + 1));
-                    
-#if _WIN32
-                    hacky_canonicalize_file_for_case_insensitivity(&include_string);
-#endif
-                    
-                    u64 hash = string_djb2_hash(include_string);
-                    
-                    for(smm table_index = 0; table_index < capacity; table_index++){
-                        smm index = (hash + table_index) & (capacity - 1);
-                        
-                        if(!entries[index].absolute_file_path){
-                            entries[index].include_string     = include_string;
-                            entries[index].absolute_file_path = (char *)absolute_file_path.data;
-                            
-#if _WIN32
-                            entries[index].file_size          = ((smm)file_iterator.find_data.nFileSizeHigh << 32) | file_iterator.find_data.nFileSizeLow;
-#endif
-                            count++;
-                            break;
-                        }
-                        
-                        // @note: Prefer earlier entries over later ones.
-                        if(string_match(entries[index].include_string, include_string)) break;
-                    }
-                    
-                } while(os_file_iterator_next(&file_iterator));
-            }
-        }
-        
-        globals.system_include_table.entries  = entries;
-        globals.system_include_table.capacity = capacity;
-        globals.system_include_table.count    = count;
-    }
-#endif
     
     struct string output_file_path = globals.cli_options.out;
     {
@@ -5670,7 +5563,8 @@ globals.typedef_##postfix = (struct ast_type){                                  
         }
         
         if(path_is_directory((char *)output_file_path.data)){
-            struct string file_name = strip_file_extension(strip_file_path(((struct work_tokenize_file *)files_to_parse.first->data)->absolute_file_path));
+            struct work_tokenize_file *work_data = (struct work_tokenize_file *)files_to_parse.first->data;
+            struct string file_name = strip_file_extension(work_data->file_name);
             if(string_match(file_name, string("-"))) file_name = string("a");
             
             output_file_path = concatenate_file_paths(arena, output_file_path, file_name);
@@ -5894,13 +5788,12 @@ globals.typedef_##postfix = (struct ast_type){                                  
         
         int skip_system_dependencies = globals.cli_options.MM || globals.cli_options.MMD;
         
-        for(smm file_index = 0; file_index < array_count(globals.file_table.data); file_index++){
-            struct file *it = globals.file_table.data[file_index];
-            if(!it) continue;
+        for(smm file_index = 0; file_index < globals.files.size; file_index++){
+            struct file *it = globals.files.data[file_index];
             if(skip_system_dependencies && it->is_system_include) continue;
             
             push_string_copy(&context->scratch, string(" \\\n    "));
-            struct string dependency = makefile_quote(arena, string_from_cstring(it->absolute_file_path));
+            struct string dependency = makefile_quote(arena, it->absolute_file_path);
             push_string_copy(&context->scratch, dependency);
         }
         
@@ -6066,8 +5959,8 @@ globals.typedef_##postfix = (struct ast_type){                                  
                     // This feels somewhat dumb.
                     // 
                     struct work_tokenize_file *work = push_struct(arena, struct work_tokenize_file);
-                    work->absolute_file_path = premain_path;
-                    work->file_size = file.size;
+                    work->directory = get_directory_node_for_file_path(context, strip_file_name(premain_path));
+                    work->file_name = strip_file_path(premain_path);
                     work->compilation_unit = compilation_unit;
                     
                     struct work_queue_entry *work_entry = push_struct(arena, struct work_queue_entry);
@@ -6076,6 +5969,12 @@ globals.typedef_##postfix = (struct ast_type){                                  
                     globals.compile_stage = COMPILE_STAGE_tokenize_files; // Reset the compile stage before tokenizing, otherwise error tokens won't be copied.
                     
                     worker_preprocess_file(context, work_entry); // This preprocesses the file and then adds things into the work_queue below.
+                    
+                    if(context->error){
+                        globals.an_error_has_occurred = true;
+                        goto end;
+                    }
+                    print_warning_or_error_reports(context);
                     
                     globals.compile_stage = COMPILE_STAGE_parse_global_scope_entries; // We are back!
                     
@@ -6600,7 +6499,9 @@ globals.typedef_##postfix = (struct ast_type){                                  
         
         if(initial_declaration->flags & DECLARATION_FLAGS_is_alias){
             int success = resolve_used_alias_declaration(context, initial_declaration);
-            if(!success) break;
+            // Skip the reachability walk for this declaration, but keep
+            // reporting unresolved aliases in the rest of the translation unit.
+            if(!success) continue;
         }
         
         // If this declaration does not reference any other declarations we are done.
@@ -6874,9 +6775,8 @@ globals.typedef_##postfix = (struct ast_type){                                  
     smm amount_of_lines_preprocessed = 0;
     smm amount_of_lines = 0;
     smm amount_of_bytes = 0;
-    for(smm file_index = 0; file_index < array_count(globals.file_table.data); file_index++){
-        struct file *it = globals.file_table.data[file_index];
-        if(!it) continue;
+    for(smm file_index = 0; file_index < globals.files.size; file_index++){
+        struct file *it = globals.files.data[file_index];
         
         amount_of_lines += it->lines;
         amount_of_lines_preprocessed += it->lines * it->amount_of_times_included;
