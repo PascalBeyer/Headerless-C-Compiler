@@ -283,11 +283,11 @@ func void push_to_include_stack(struct context *context, struct raw_token_array 
     }
 }
 
-func struct token get_current_token_raw(struct context *context){
+func struct raw_token *get_current_raw_token(struct context *context){
     
     while(true){
         if(context->include_stack.size == 0){
-            return (struct token){0};
+            return null;
         }
         
         struct include_stack_node *node = &context->include_stack.nodes[context->include_stack.size-1];
@@ -297,56 +297,28 @@ func struct token get_current_token_raw(struct context *context){
             continue;
         }
         
-        struct raw_token *raw = (node->tokens.data + node->at);
-        
-        struct token ret = {
-            .type = raw->type,
-            .location_index = (s32)node->include_record_index,
-            .data = node->file->contents.data + node->offset,
-            .size = raw->size,
-        };
-        
-        if(ret.type == TOKEN_identifier){
-            ret.string_hash = (u32)atom_hash((struct string){.data = ret.data, .size = (u32)ret.size});
-        }
-        
-        return ret;
+        return node->tokens.data + node->at;
     }
 }
 
-func struct token next_token_raw(struct context *context){
-    struct token ret = get_current_token_raw(context);
-    
-    if(context->include_stack.size != 0){
-        struct include_stack_node *node = &context->include_stack.nodes[context->include_stack.size-1];
-        // get_current_token just made sure this is true!
-        assert(node->at < node->tokens.amount);
-        node->at++;    
-        
-        node->offset += ret.size;
-    }
-    
-    return ret;
-}
-
-func struct token expect_token_raw(struct context *context, struct token *site, enum token_type type, char *error){
-    struct token token = get_current_token_raw(context);
-    if(token.type != type){
-        report_syntax_error(context, site, error);
-        return token;
-    }
-    return next_token_raw(context);
+static void next_token_raw__internal(struct context *context){
+    struct include_stack_node *node = &context->include_stack.nodes[context->include_stack.size-1];
+    assert(node->at < node->tokens.amount);
+    node->offset += node->tokens.data[node->at].size;
+    node->at++;
 }
 
 func int peek_token_raw(struct context *context, enum token_type type){
-    struct token token = get_current_token_raw(context);
-    return (token.type == type);
+    struct raw_token *raw = get_current_raw_token(context);
+    if(!raw) return type == TOKEN_invalid;
+    return raw->type == type;
 }
 
 func int peek_token_eat_raw(struct context *context, enum token_type type){
-    struct token token = get_current_token_raw(context);
-    if(token.type == type){
-        next_token_raw(context);
+    struct raw_token *raw = get_current_raw_token(context);
+    if(!raw) return type == TOKEN_invalid;
+    if(raw->type == type){
+        next_token_raw__internal(context);
         return true;
     }
     return false;
@@ -365,6 +337,75 @@ func void eat_whitespace_comments_and_newlines_raw(struct context *context){
         did_something  = (smm)peek_token_eat_raw(context, TOKEN_whitespace);
         did_something |= (smm)peek_token_eat_raw(context, TOKEN_newline);
     }while(did_something);
+}
+
+func void eat_to_end_of_line_raw(struct context *context){
+    
+    while(context->include_stack.size != 0){
+        struct include_stack_node *node = &context->include_stack.nodes[context->include_stack.size-1];
+        
+        smm at = node->at;
+        smm offset = node->offset;
+        
+        while(at < node->tokens.amount && node->tokens.data[at].type != TOKEN_newline){
+            offset += node->tokens.data[at].size;
+            at += 1;
+        }
+        
+        node->at = at;
+        node->offset = offset;
+        
+        if(at < node->tokens.amount) return;
+        if(context->include_stack.size == 1) return;
+        
+        context->include_stack.size -= 1;
+    }
+}
+
+//_____________________________________________________________________________________________________________________
+// These _raw rountines construct tokens from raw tokens.
+
+func struct token get_current_token_raw(struct context *context){
+    
+    struct raw_token *raw = get_current_raw_token(context);
+    if(!raw) return (struct token){0};
+    
+    struct include_stack_node *node = &context->include_stack.nodes[context->include_stack.size-1];
+    
+    struct token ret = {
+        .type = raw->type,
+        .data = node->file->contents.data + node->offset,
+        .location_index = (s32)node->include_record_index,
+        .size = raw->size,
+    };
+    
+    if(ret.type == TOKEN_identifier){
+        ret.string_hash = (u32)atom_hash((struct string){.data = ret.data, .size = (u32)ret.size});
+    }
+    
+    return ret;
+}
+
+func struct token next_token_raw(struct context *context){
+    struct token ret = get_current_token_raw(context);
+    
+    if(context->include_stack.size != 0){
+        next_token_raw__internal(context);
+    }
+    
+    return ret;
+}
+
+func struct token expect_token_raw(struct context *context, struct token *site, enum token_type type, char *error){
+    struct token token = get_current_token_raw(context);
+    if(token.type != type){
+        report_syntax_error(context, site, error);
+        return token;
+    }
+    if(context->include_stack.size != 0){
+        next_token_raw__internal(context);
+    }
+    return token;
 }
 
 func struct token *push_token_copy(struct memory_arena *arena, struct token token){
@@ -3431,9 +3472,8 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                     // Skip the directive.
                     // @note: This also skips invalid directives in disabled blocks.
                     
-                    while(!peek_token_raw(context, TOKEN_newline)){
-                        next_token_raw(context);
-                    }
+                    eat_to_end_of_line_raw(context);
+                    
                     goto jump_because_a_postponed_static_if_was_disabled_and_we_should_search_for_the_next_directive;
                 }
             }
@@ -3479,9 +3519,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         end_counter(context, handle_directive);
                         continue;
                     }else{
-                        while(!peek_token_raw(context, TOKEN_newline)){
-                            next_token_raw(context);
-                        }
+                        eat_to_end_of_line_raw(context);
                     }
                     
                     // @note: value will always be '0' if this '#if' is contained in a '#if 0' block
@@ -3560,7 +3598,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             node->is_disabled_elif = true;
                             
                             // Skip the condition as we are ignoring it.
-                            while(!peek_token_raw(context, TOKEN_newline)) next_token_raw(context);
+                            eat_to_end_of_line_raw(context);
                         }else{
                             //
                             // We should be enabled depending on our condition, 
@@ -3587,7 +3625,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         assert(!node->is_true);
                         
                         // Skip the condition as we are ignoring it.
-                        while(!peek_token_raw(context, TOKEN_newline)) next_token_raw(context);
+                        eat_to_end_of_line_raw(context);
                     }
                 }break; 
                 case DIRECTIVE_ifdef:
@@ -4147,11 +4185,9 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             eat_whitespace_and_comments_raw(context);
                             if(!peek_token_raw(context, TOKEN_newline)){
                                 report_warning(context, WARNING_junk_after_directive, push_token_copy(&context->scratch, get_current_token_raw(context)), "Junk after '#%.*s'.", directive_string.size, directive_string.data);
+                                eat_to_end_of_line_raw(context);
                             }
                             
-                            while(!peek_token_raw(context, TOKEN_newline)){
-                                next_token_raw(context);
-                            }
                             got_newline = true;
                             
                             struct directory_node *directory = context->include_stack.nodes[context->include_stack.size-1].file->directory;
@@ -4188,11 +4224,9 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         eat_whitespace_and_comments_raw(context);
                         if(!peek_token_raw(context, TOKEN_newline)){
                             report_warning(context, WARNING_junk_after_directive, push_token_copy(&context->scratch, get_current_token_raw(context)), "Junk after '#%.*s'.", directive_string.size, directive_string.data);
+                            eat_to_end_of_line_raw(context);
                         }
                         
-                        while(!peek_token_raw(context, TOKEN_newline)){
-                            next_token_raw(context);
-                        }
                         got_newline = true;
                         
                         struct file *parent_file = token_get_file(current_compilation_unit, &directive);
@@ -4557,9 +4591,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         }
                         
                     }else{
-                        while(!peek_token_raw(context, TOKEN_newline)){
-                            next_token_raw(context);
-                        }
+                        eat_to_end_of_line_raw(context);
                         
                         report_warning(context, WARNING_unsupported_pragma, &pragma_directive, "Unsupported pragma ignored.");
                     }
@@ -4574,10 +4606,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
             eat_whitespace_and_comments_raw(context);
             if(!peek_token_raw(context, TOKEN_newline)){
                 report_warning(context, WARNING_junk_after_directive, push_token_copy(&context->scratch, get_current_token_raw(context)), "Junk after '#%.*s'.", directive_string.size, directive_string.data);
-            }
-            
-            while(!peek_token_raw(context, TOKEN_newline)){
-                next_token_raw(context);
+                eat_to_end_of_line_raw(context);
             }
             
             if(static_if_stack.first && !static_if_stack.first->is_true){
