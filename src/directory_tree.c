@@ -107,10 +107,49 @@ static void populate_directory(struct context *context, struct directory_node *d
     
 #if _WIN32
     HANDLE DirectoryHandle = INVALID_HANDLE_VALUE;
-    if(directory->parent && directory->parent->directory_handle){
-        DirectoryHandle = OpenHandleInDirectory(directory->parent->directory_handle, directory->name, /*FILE_LIST_DIRECTORY*/1 | /*FILE_TRAVERSE*/0x20 | /*SYNCHRONIZE*/0x100000, /*FILE_DIRECTORY_FILE*/1 | /*FILE_SYNCHRONOUS_IO_NONALERT*/0x20 | /*FILE_OPEN_FOR_BACKUP_INTENT*/0x4000);
+    
+    if(!directory->parent){
+        char Buffer[0x100];
+        u32 BufferLength = GetLogicalDriveStringsA(sizeof(Buffer), Buffer);
+        for(smm Offset = 0; Offset < BufferLength; ){
+            char *DriveString = Buffer + Offset;
+            smm Length = cstring_length(DriveString);
+            Offset += Length + 1;
+            
+            struct directory_entry_table *table = &directory->sub_directories;
+            
+            u8 *CopiedName = push_uninitialized_data(context->arena, u8, Length+1);
+            memcpy(CopiedName, DriveString, Length);
+            
+            struct string name_string = create_string(CopiedName, Length);
+            struct atom atom = {
+                .data = CopiedName,
+                .size = (u32)Length,
+                .string_hash = (u32)directory_name_hash(name_string),
+            };
+            
+            struct directory_entry *entry = directory_entry_table_get_or_insert(context, table, atom);
+            
+            if(!entry->sub_directory){
+                struct directory_node *child = push_struct(context->arena, struct directory_node);
+                child->name = (char *)CopiedName;
+                child->absolute_file_path = name_string;
+                child->parent = directory;
+                child->is_system_include_directory = directory->is_system_include_directory;
+                
+                child->sub_directories.data = push_uninitialized_data(context->arena, struct directory_entry, 8);
+                child->sub_directories.capacity = 8;
+                
+                entry->sub_directory = child;
+            }
+        }
+        return;
     }else{
-        DirectoryHandle = CreateFileA((char *)directory->absolute_file_path.data, /*FILE_LIST_DIRECTORY*/1, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, null, OPEN_EXISTING, /*FILE_FLAG_BACKUP_SEMANTICS*/0x02000000, null);
+        if(directory->parent->directory_handle){
+            DirectoryHandle = OpenHandleInDirectory(directory->parent->directory_handle, directory->name, /*FILE_LIST_DIRECTORY*/1 | /*FILE_TRAVERSE*/0x20 | /*SYNCHRONIZE*/0x100000, /*FILE_DIRECTORY_FILE*/1 | /*FILE_SYNCHRONOUS_IO_NONALERT*/0x20 | /*FILE_OPEN_FOR_BACKUP_INTENT*/0x4000);
+        }else{
+            DirectoryHandle = CreateFileA((char *)directory->absolute_file_path.data, /*FILE_LIST_DIRECTORY*/1, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, null, OPEN_EXISTING, /*FILE_FLAG_BACKUP_SEMANTICS*/0x02000000, null);
+        }
     }
     
     if(DirectoryHandle != INVALID_HANDLE_VALUE){
@@ -118,11 +157,16 @@ static void populate_directory(struct context *context, struct directory_node *d
     }else failure = 1;
 #else
     int directory_handle = -1;
-    if(directory->parent && directory->parent->directory_handle){
-        directory_handle = openat(directory->parent->directory_handle, directory->name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if(!directory->parent){
+        directory_handle = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     }else{
-        directory_handle = open((char *)directory->absolute_file_path.data, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if(directory->parent->directory_handle){
+            directory_handle = openat(directory->parent->directory_handle, directory->name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        }else{
+            directory_handle = open((char *)directory->absolute_file_path.data, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        }
     }
+    
     if(directory_handle != -1){
         directory->directory_handle = directory_handle;
     }else failure = 1;
@@ -208,7 +252,20 @@ static void populate_directory(struct context *context, struct directory_node *d
             if(IsDirectory){
                 if(string_match(name_string, string("."))){
                     entry->sub_directory = directory;
-                }else if(string_match(name_string, string("..")) && directory->parent){
+                }else if(string_match(name_string, string(".."))){
+#if _WIN32
+                    if(directory->parent == globals.root_directory){
+                        entry->sub_directory = directory; /* C:\.. = C:\ */
+                    }else{
+                        entry->sub_directory = directory->parent;
+                    }
+#else
+                    if(directory->parent){
+                        entry->sub_directory = directory->parent;
+                    }else{
+                        entry->sub_directory = directory; // /.. = /
+                    }
+#endif               
                     entry->sub_directory = directory->parent;
                 }else if(!entry->sub_directory){
                     struct directory_node *child = push_struct(context->arena, struct directory_node);
@@ -389,7 +446,37 @@ static struct file *try_to_resolve_include_in_directory_tree(struct context *con
         // Ensure 'directory' is populated. @cleanup: In the future we should maybe allow a directory lookup in non-populated directory.
         // 
         
+        struct atom atom = {
+            .data = component.data,
+            .size = (u32)component.size,
+            .string_hash = (u32)directory_name_hash(component),
+        };
+        
         if(!directory->is_populated){
+            
+            if(!is_last_component){
+                struct directory_entry_table *table = &directory->sub_directories;
+                
+                struct directory_entry *entry = null;
+                
+                for(smm table_index = 0; table_index < table->capacity; table_index++){
+                    smm index = (atom.string_hash + table_index) & (table->capacity - 1);
+                    if(!table->data[index].name.data){
+                        break;
+                    }
+                    
+                    if(directory_name_match(table->data[index].name, atom)){
+                        entry = &table->data[index];
+                        break;
+                    }
+                }
+                
+                if(entry != 0){
+                    directory = entry->sub_directory;
+                    continue;
+                }
+            }
+            
             if(atomic_compare_and_swap_u32(&directory->populate_claim, 1, 0) == 0){
                 // We are the first one and should populate the directory.
                 populate_directory(context, directory, site);
@@ -400,12 +487,6 @@ static struct file *try_to_resolve_include_in_directory_tree(struct context *con
                 while(!atomic_load(u32, directory->is_populated)) _mm_pause();
             }
         }
-        
-        struct atom atom = {
-            .data = component.data,
-            .size = (u32)component.size,
-            .string_hash = (u32)directory_name_hash(component),
-        };
         
         struct directory_entry_table *table = is_last_component ? &directory->file_entries : &directory->sub_directories;
         
@@ -442,11 +523,17 @@ static struct file *try_to_resolve_include_in_directory_tree(struct context *con
     }
 }
 
-static struct file *get_or_load_file_for_include_string(struct context *context, struct directory_node *parent_file, struct string include_string, int is_system_include, struct token *site){
+static struct file *get_or_load_file_for_include_string(struct context *context, struct directory_node *parent_directory, struct string include_string, int is_system_include, struct token *site){
     
+    if(path_is_absolute(include_string)){
+        parent_directory = globals.root_directory;
+#ifndef _WIN32
+        string_eat_front(&include_string, 1);
+#endif
+    }
     
     if(!is_system_include){
-        struct file *file = try_to_resolve_include_in_directory_tree(context, parent_file, include_string, site);
+        struct file *file = try_to_resolve_include_in_directory_tree(context, parent_directory, include_string, site);
         if(file) return file;
     }
     
@@ -462,7 +549,7 @@ static struct file *get_or_load_file_for_include_string(struct context *context,
 static struct directory_node *get_directory_node_for_file_path(struct context *context, struct string file_path){
     
     // 
-    // Walk the file_path and add diretories, but do not populate them.
+    // Walk the file_path and add directories, but do not populate them.
     // 
     
     struct directory_node *directory = globals.root_directory;

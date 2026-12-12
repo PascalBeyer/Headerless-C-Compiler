@@ -1464,9 +1464,7 @@ func struct string eat_until_char(struct string *a, u8 eat_until, b32 eat_delimi
     }
     smm eat_extension = eat_delimiter && (i + eat_delimiter <= a->amount);
     
-    struct string ret = create_string(a->data, i + eat_extension);
-    string_eat_front(a, i + eat_extension);
-    return ret;
+    return string_eat_front(a, i + eat_extension);
 }
 
 func struct string string_eat_back(struct string *a, smm amount){
@@ -1888,6 +1886,11 @@ func struct string concatenate_file_paths(struct memory_arena *arena, struct str
     ret.data[absolute.amount] = '/';
     memcpy(ret.data + absolute.amount + 1, relative.data, (u64)relative.amount);
     return ret;
+}
+
+func struct string canonicalize_file_path(struct memory_arena *arena, struct string working_directory, struct string path){
+    if(path_is_absolute(path)) return push_zero_terminated_string_copy(arena, path);
+    return canonicalize_slashes(concatenate_file_paths(arena, working_directory, path));
 }
 
 func struct string strip_file_extension(struct string file_name){

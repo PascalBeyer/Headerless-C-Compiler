@@ -290,7 +290,7 @@ int os_get_number_of_processors(void){
 /////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 __declspec(dllimport) DWORD GetFileAttributesA(char *lpFileName);
-
+__declspec(dllimport) u32 __stdcall GetLogicalDriveStringsA(u32 nBufferLength, char *lpBuffer);
 
 __declspec(dllimport) BOOL __stdcall IsDebuggerPresent(void);
 __declspec(dllimport) void __stdcall DebugBreak(void);

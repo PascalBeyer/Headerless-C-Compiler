@@ -4323,7 +4323,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         // Currently, we are only supporting ""-embed, and we are not caching the files.
                         // 
                         struct string path = strip_file_name(parent_file->absolute_file_path);
-                        struct string absolute_file_path = canonicalize_slashes(concatenate_file_paths(&context->scratch, path, file_name));
+                        struct string absolute_file_path = canonicalize_file_path(&context->scratch, path, file_name);
                         struct os_file file = load_file_into_arena((char *)absolute_file_path.data, context->arena);
                         
                         if(file.file_does_not_exist){
@@ -4537,7 +4537,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             
                             struct file *parent_file = token_get_file(current_compilation_unit, &string_literal);
                             struct string path = strip_file_name(parent_file->absolute_file_path);
-                            struct string absolute_file_path = canonicalize_slashes(concatenate_file_paths(context->arena, path, c_file));
+                            struct string absolute_file_path = canonicalize_file_path(context->arena, path, c_file);
                             
                             static struct ticket_spinlock pragma_compilation_unit_spinlock = {0};
                             ticket_spinlock_lock(&pragma_compilation_unit_spinlock);

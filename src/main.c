@@ -4002,8 +4002,7 @@ func struct ast_function *get_entry_point_or_error(struct context *context){
 
 func void add_system_include_directory(struct string_list *implicit_directories, struct memory_arena *arena, struct string absolute, struct string relative, b32 user_specified){
     
-    struct string directory_path = concatenate_file_paths(arena, absolute, relative);
-    canonicalize_slashes(directory_path);
+    struct string directory_path = canonicalize_file_path(arena, absolute, relative);
     if(!path_is_directory((char *)directory_path.data)){
         if(user_specified){
             print("Error: Specified system include directory '%s' is not a directory.\n", directory_path.data);
@@ -4226,7 +4225,6 @@ int main(int argc, char *argv[]){
         return 0;
     }
     
-    
     u64 begin_cycle_time = __rdtsc();
     f64 begin_time = os_get_time_in_seconds();
     
@@ -4245,14 +4243,12 @@ int main(int argc, char *argv[]){
     context->arena = arena;
     
     struct string working_directory = os_get_working_directory(arena);
-    
-    globals.working_directory = push_string_copy(arena, working_directory);
     canonicalize_slashes(working_directory);
+    globals.working_directory = working_directory;
     
     struct string compiler_path = os_get_executable_path(arena);
-    
-    globals.compiler_path = push_string_copy(arena, compiler_path);
     canonicalize_slashes(compiler_path);
+    globals.compiler_path = compiler_path;
     
     // 
     // Parse the command line arguments.
@@ -4280,10 +4276,10 @@ int main(int argc, char *argv[]){
         return 0;
     }
     
-    int disable_file_extention_warning = 0;
+    int disable_file_extension_warning = 0;
     if(globals.cli_options.language.data){
         if(string_match(globals.cli_options.language, string("c"))){
-            disable_file_extention_warning = 1;
+            disable_file_extension_warning = 1;
         }else{
             print("Error: Specified language is not \"c\".");
             return 1;
@@ -4312,7 +4308,6 @@ int main(int argc, char *argv[]){
         struct directory_node *root_node = push_struct(context->arena, struct directory_node);
         root_node->sub_directories.data = push_uninitialized_data(context->arena, struct directory_entry, 8);
         root_node->sub_directories.capacity = 8;
-        
         globals.root_directory = root_node;
         
         globals.files.data = push_uninitialized_data(context->arena, struct file *, 128);
@@ -4348,8 +4343,7 @@ int main(int argc, char *argv[]){
             continue;
         }else if(string_match(extension, string(".a"))){
             // Static archives are passed directly to the linker driver below.
-            canonicalize_slashes(path);
-            if(!path_is_absolute(path)) path = concatenate_file_paths(arena, working_directory, path);
+            path = canonicalize_file_path(arena, working_directory, path);
             add_specified_library(arena, path, null);
             continue;
         }else if(string_match(extension, string(".obj")) || string_match(extension, string(".o"))){
@@ -4372,11 +4366,7 @@ int main(int argc, char *argv[]){
         // 
         // Normalize the path to be an absolute file path.
         // 
-        canonicalize_slashes(path);
-        
-        if(!path_is_absolute(path)){
-            path = concatenate_file_paths(arena, working_directory, path);
-        }
+        path = canonicalize_file_path(arena, working_directory, path);
         
         if(contains_wildcard){
             // 
@@ -4438,7 +4428,7 @@ int main(int argc, char *argv[]){
                 return 2;
             }
             
-            if(!disable_file_extention_warning){
+            if(!disable_file_extension_warning){
                 if(!string_match(extension, string(".c")) && !string_match(extension, string(".h"))){
                     print("Warning: Input file '%.*s' has uncanonical file extension. File is treated as c-file.\n", path.size, path.data);
                 }
@@ -4457,7 +4447,6 @@ int main(int argc, char *argv[]){
     }
     
     if(globals.cli_options.add_stdin){
-        
         struct directory_entry *file_entries     = push_data(context->arena, struct directory_entry, 1);
         struct directory_entry *sub_directories = push_data(context->arena, struct directory_entry, 1);
         
@@ -4478,7 +4467,6 @@ int main(int argc, char *argv[]){
         
         sll_push_back(files_to_parse, work_entry);
         files_to_parse.amount += 1;
-        
     }
     
     if(sll_is_empty(files_to_parse)){
@@ -4740,11 +4728,11 @@ int main(int argc, char *argv[]){
     struct string windows_kits_include_base = push_format_string(arena, "%.*s\\Include\\%llu.%llu.%llu.%llu", windows_kits_path.size, windows_kits_path.data, sdk_version[0], sdk_version[1], sdk_version[2], sdk_version[3]);
     
     // @note: For now always add the windows folders.
-    add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("/um"),     false);
-    add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("/shared"), false);
-    add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("/winrt"),  false);
+    add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("um"),     false);
+    add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("shared"), false);
+    add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("winrt"),  false);
     
-    if(!no_standard_library) add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("/ucrt"),   false);
+    if(!no_standard_library) add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("ucrt"), false);
     
 #else // _WIN32
     
@@ -4822,11 +4810,8 @@ int main(int argc, char *argv[]){
             // Add all of the specified system include directories.
             // 
             
-            struct string file_path = dir->string;
-            canonicalize_slashes(file_path);
-            if(path_is_relative(file_path)){
-                file_path = concatenate_file_paths(arena, working_directory, file_path);
-            }
+            struct string file_path = canonicalize_file_path(arena, working_directory, dir->string);
+            
             
             // @note: We already checked that these are directories when we parsed the command line options.
             //        (CLI_ARGUMENT_TYPE_directory_list)
@@ -5554,7 +5539,6 @@ globals.typedef_##postfix = (struct ast_type){                                  
             
             register_intrinsic_function_declaration(context, token, type);
         }
-        
         
         globals.invalid_token.location_index = -1;
         globals.invalid_identifier_token = push_dummy_token(arena, globals.invalid_identifier, TOKEN_identifier);
