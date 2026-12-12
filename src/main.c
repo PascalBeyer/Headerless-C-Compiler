@@ -413,8 +413,6 @@ static struct{
     
     struct ast_function *entry_point;
     
-    struct string_list system_include_directories; // full paths
-    
     struct{
         struct directory_node **data;
         smm count;
@@ -3984,7 +3982,7 @@ func struct ast_function *get_entry_point_or_error(struct context *context){
 }
 
 
-func void add_system_include_directory(struct memory_arena *arena, struct string absolute, struct string relative, b32 user_specified){
+func void add_system_include_directory(struct string_list *implicit_directories, struct memory_arena *arena, struct string absolute, struct string relative, b32 user_specified){
     
     struct string directory_path = concatenate_file_paths(arena, absolute, relative);
     canonicalize_slashes(directory_path);
@@ -4003,7 +4001,7 @@ func void add_system_include_directory(struct memory_arena *arena, struct string
     }
     
     // Ignore whether this was unique or not.
-    string_list_add_uniquely(&globals.system_include_directories, arena, directory_path);
+    string_list_add_uniquely(implicit_directories, arena, directory_path);
 }
 
 #if _WIN32
@@ -4668,6 +4666,8 @@ int main(int argc, char *argv[]){
     globals.library_paths = globals.cli_options.LIBPATH;
     string_list_add_uniquely(&globals.library_paths, arena, working_directory);
     
+    struct string_list implicit_include_directories = zero_struct;
+    
 #if _WIN32
     
     u64 sdk_version[4];
@@ -4715,11 +4715,11 @@ int main(int argc, char *argv[]){
     struct string windows_kits_include_base = push_format_string(arena, "%.*s\\Include\\%llu.%llu.%llu.%llu", windows_kits_path.size, windows_kits_path.data, sdk_version[0], sdk_version[1], sdk_version[2], sdk_version[3]);
     
     // @note: For now always add the windows folders.
-    add_system_include_directory(arena, windows_kits_include_base, string("/um"),     false);
-    add_system_include_directory(arena, windows_kits_include_base, string("/shared"), false);
-    add_system_include_directory(arena, windows_kits_include_base, string("/winrt"),  false);
+    add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("/um"),     false);
+    add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("/shared"), false);
+    add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("/winrt"),  false);
     
-    if(!no_standard_library) add_system_include_directory(arena, windows_kits_include_base, string("/ucrt"),   false);
+    if(!no_standard_library) add_system_include_directory(&implicit_include_directories, arena, windows_kits_include_base, string("/ucrt"),   false);
     
 #else // _WIN32
     
@@ -4744,9 +4744,9 @@ int main(int argc, char *argv[]){
     
     add_specified_library(arena, string("libc"), null);
     
-    add_system_include_directory(arena, string("/usr/local/include"), string(""), false);
-    add_system_include_directory(arena, string("/usr/include/x86_64-linux-gnu"), string(""), false);
-    add_system_include_directory(arena, string("/usr/include"), string(""), false);
+    add_system_include_directory(&implicit_include_directories, arena, string("/usr/local/include"), string(""), false);
+    add_system_include_directory(&implicit_include_directories, arena, string("/usr/include/x86_64-linux-gnu"), string(""), false);
+    add_system_include_directory(&implicit_include_directories, arena, string("/usr/include"), string(""), false);
     
 #endif // linux
     
@@ -4768,16 +4768,28 @@ int main(int argc, char *argv[]){
     struct{
         struct string_list list;
         u32 prepend;
+        u32 is_system_include_directory;
     } additional_include_directory_sources[] = {
-        {globals.cli_options.isystem, 1},
-        {globals.cli_options.idirafter, 0},
-        {globals.cli_options.I, 1},
-        {globals.cli_options.iquote, 1},
+        {implicit_include_directories,  0, 1},
+        {globals.cli_options.isystem,   1, 1},
+        {globals.cli_options.idirafter, 0, 0},
+        {globals.cli_options.I,         1, 0},
+        {globals.cli_options.iquote,    1, 0},
     };
+    
+    struct{
+        struct system_include_directory_node{
+            struct system_include_directory_node *next;
+            struct string file_path;
+            u32 is_system_include_directory;
+        } *first, *last;
+        smm count;
+    } system_include_directories = {0};
     
     for(u32 source_index = 0; source_index < array_count(additional_include_directory_sources); source_index++){
         struct string_list list = additional_include_directory_sources[source_index].list;
         u32 prepend = additional_include_directory_sources[source_index].prepend;
+        u32 is_system_include_directory = additional_include_directory_sources[source_index].is_system_include_directory;
         
         for(struct string_list_node *dir = prepend ? list.list.last : list.list.first; dir; dir = prepend ? dir->prev : dir->next){
             
@@ -4791,37 +4803,54 @@ int main(int argc, char *argv[]){
                 file_path = concatenate_file_paths(arena, working_directory, file_path);
             }
             
-            if(!path_is_directory((char *)file_path.data)){
-                print("Error: Specified system include directory '%s' is not a directory.\n", file_path.data);
-                return 1;
-            }
+            // @note: We already checked that these are directories when we parsed the command line options.
+            //        (CLI_ARGUMENT_TYPE_directory_list)
+            // 
+            // if(!path_is_directory((char *)file_path.data)){
+            //     print("Error: Specified system include directory '%s' is not a directory.\n", file_path.data);
+            //     return 1;
+            // }
+            // 
             
             int found = 0;
-            for(struct string_list_node *node = globals.system_include_directories.list.first; node; node = node->next){
-                if(string_match(node->string, file_path)){
+            for(struct system_include_directory_node *node = system_include_directories.first; node; node = node->next){
+                if(string_match(node->file_path, file_path)){
                     found = 1;
                     break;
                 }
             }
             
             if(!found){
+                struct system_include_directory_node *new_node = push_struct(arena, struct system_include_directory_node);
+                new_node->file_path = file_path;
+                new_node->is_system_include_directory = is_system_include_directory;
+                
                 if(prepend){
-                    string_list_prefix(&globals.system_include_directories, arena, file_path);
+                    sll_push_front(system_include_directories, new_node);
                 }else{
-                    string_list_postfix(&globals.system_include_directories, arena, file_path);
+                    sll_push_back(system_include_directories, new_node);
                 }
+                system_include_directories.count += 1;
             }
         }
     }
     
-    string_list_prefix(&globals.system_include_directories, arena, concatenate_file_paths(arena, strip_file_name(compiler_path), string("/implicit/include")));
+    {
+        struct system_include_directory_node *new_node = push_struct(arena, struct system_include_directory_node);
+        new_node->file_path = concatenate_file_paths(arena, strip_file_name(compiler_path), string("/implicit/include"));
+        new_node->is_system_include_directory = 1;
+        sll_push_front(system_include_directories, new_node);
+        system_include_directories.count += 1;
+    }
     
     {
-        struct string_list_node *node = globals.system_include_directories.list.first;
-        globals.include_directory_roots.data  = push_uninitialized_data(arena, struct directory_node *, globals.system_include_directories.amount_of_strings);
-        globals.include_directory_roots.count = globals.system_include_directories.amount_of_strings;
+        struct system_include_directory_node *node = system_include_directories.first;
+        globals.include_directory_roots.data  = push_uninitialized_data(arena, struct directory_node *, system_include_directories.count);
+        globals.include_directory_roots.count = system_include_directories.count;
         for(smm index = 0; index < globals.include_directory_roots.count; index++, node = node->next){
-            globals.include_directory_roots.data[index] = get_directory_node_for_file_path(context, node->string);
+            struct directory_node *directory_node = get_directory_node_for_file_path(context, node->file_path);
+            if(node->is_system_include_directory) directory_node->is_system_include_directory = node->is_system_include_directory;
+            globals.include_directory_roots.data[index] = directory_node;
         }
     }
     
@@ -5525,8 +5554,8 @@ globals.typedef_##postfix = (struct ast_type){                                  
     if(globals.cli_options.v){
         
         print("\n#include <...> search starts here:\n");
-        for(struct string_list_node *node = globals.system_include_directories.list.first; node; node = node->next){
-            print("    %.*s\n", node->string.amount, node->string.data);
+        for(struct system_include_directory_node *node = system_include_directories.first; node; node = node->next){
+            print("    %.*s\n", node->file_path.size, node->file_path.data);
         }
         print("\n");
     }

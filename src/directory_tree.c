@@ -6,6 +6,8 @@ struct directory_node{
     struct string absolute_file_path;
     HANDLE directory_handle;
     
+    int is_system_include_directory;
+    
     struct directory_entry_table{
         struct directory_entry{
             struct atom name;
@@ -94,7 +96,6 @@ static struct directory_entry *directory_entry_table_get_or_insert(struct contex
     }
     
     assert(false);
-    return null;
 }
 
 static void populate_directory(struct context *context, struct directory_node *directory){
@@ -204,6 +205,7 @@ static void populate_directory(struct context *context, struct directory_node *d
                     child->name = (char *)CopiedName;
                     child->absolute_file_path = concatenate_file_paths(context->arena, directory->absolute_file_path, name_string);
                     child->parent = directory;
+                    child->is_system_include_directory = directory->is_system_include_directory;
                     
                     child->sub_directories.data = push_uninitialized_data(context->arena, struct directory_entry, 8);
                     child->sub_directories.capacity = 8;
@@ -320,6 +322,7 @@ static struct file *directory_tree_load_file(struct context *context, struct dir
     file->directory = directory;
     file->os_file.memory = buffer;
     file->os_file.size = file_size;
+    file->is_system_include = directory->is_system_include_directory;
     
     // Add the file to the global array.
     s64 file_index = atomic_postincrement(&globals.files.size);
