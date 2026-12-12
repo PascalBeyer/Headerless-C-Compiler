@@ -4440,8 +4440,15 @@ int main(int argc, char *argv[]){
     
     if(globals.cli_options.add_stdin){
         
+        struct directory_entry *file_entries     = push_data(context->arena, struct directory_entry, 1);
+        struct directory_entry *sub_directories = push_data(context->arena, struct directory_entry, 1);
+        
         struct directory_node *node = push_struct(context->arena, struct directory_node);
         node->is_populated = 1;
+        node->file_entries.data = file_entries;
+        node->file_entries.capacity = 1;
+        node->sub_directories.data = sub_directories;
+        node->sub_directories.capacity = 1;
         globals.stdin_directory = node;
         
         struct work_tokenize_file *work = push_struct(arena, struct work_tokenize_file);

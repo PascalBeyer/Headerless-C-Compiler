@@ -98,23 +98,24 @@ static struct directory_entry *directory_entry_table_get_or_insert(struct contex
     assert(false);
 }
 
-static void populate_directory(struct context *context, struct directory_node *directory){
+static void populate_directory(struct context *context, struct directory_node *directory, struct token *site){
     
     directory->file_entries.data = push_uninitialized_data(context->arena, struct directory_entry, 32);
     directory->file_entries.capacity = 32;
     
-    struct temporary_memory temp = begin_temporary_memory(&context->scratch);
+    int failure = 0;
     
 #if _WIN32
     HANDLE DirectoryHandle = INVALID_HANDLE_VALUE;
-    
     if(directory->parent && directory->parent->directory_handle){
         DirectoryHandle = OpenHandleInDirectory(directory->parent->directory_handle, directory->name, /*FILE_LIST_DIRECTORY*/1 | /*FILE_TRAVERSE*/0x20 | /*SYNCHRONIZE*/0x100000, /*FILE_DIRECTORY_FILE*/1 | /*FILE_SYNCHRONOUS_IO_NONALERT*/0x20 | /*FILE_OPEN_FOR_BACKUP_INTENT*/0x4000);
     }else{
         DirectoryHandle = CreateFileA((char *)directory->absolute_file_path.data, /*FILE_LIST_DIRECTORY*/1, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, null, OPEN_EXISTING, /*FILE_FLAG_BACKUP_SEMANTICS*/0x02000000, null);
     }
-    directory->directory_handle = DirectoryHandle;
     
+    if(DirectoryHandle != INVALID_HANDLE_VALUE){
+        directory->directory_handle = DirectoryHandle;
+    }else failure = 1;
 #else
     int directory_handle = -1;
     if(directory->parent && directory->parent->directory_handle){
@@ -122,8 +123,17 @@ static void populate_directory(struct context *context, struct directory_node *d
     }else{
         directory_handle = open((char *)directory->absolute_file_path.data, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     }
-    directory->directory_handle = directory_handle;
+    if(directory_handle != -1){
+        directory->directory_handle = directory_handle;
+    }else failure = 1;
 #endif
+    
+    if(failure){
+        report_error(context, site, "Could not open directory '%.*s'.", directory->absolute_file_path.size, directory->absolute_file_path.data);
+        return;
+    }
+    
+    struct temporary_memory temp = begin_temporary_memory(&context->scratch);
     
     u32 buffer_size = kilo_bytes(16);
     u8 *buffer = push_struct_(&context->scratch, buffer_size, 8); // Must be aligned to 8.
@@ -231,13 +241,15 @@ static void populate_directory(struct context *context, struct directory_node *d
     end_temporary_memory(temp);
 }
 
-static struct file *directory_tree_load_file(struct context *context, struct directory_node *directory, struct string file_name){
+static struct file *directory_tree_load_file(struct context *context, struct directory_node *directory, struct string file_name, struct token *site){
     struct string absolute_file_path = concatenate_file_paths(context->arena, directory->absolute_file_path, file_name);
     char *cfile_name = (char *)strip_file_path(absolute_file_path).data;
     
     u64 buffer_size = kilo_bytes(64);
     u64 buffer_at = 0;
     u8 *buffer = push_uninitialized_data(context->arena, u8, buffer_size);
+    
+    int failure = 0;
     
 #if _WIN32
     HANDLE FileHandle = 0;
@@ -247,6 +259,8 @@ static struct file *directory_tree_load_file(struct context *context, struct dir
     }else{
         FileHandle = CreateFileA((char *)absolute_file_path.data, GENERIC_READ, FILE_SHARE_READ, null, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, null);
     }
+    
+    if(FileHandle == INVALID_HANDLE_VALUE) failure = 1;
     
     while(true){
         u64 bytes_left = (buffer_size - buffer_at);
@@ -273,6 +287,8 @@ static struct file *directory_tree_load_file(struct context *context, struct dir
         file_descriptor = open((char *)absolute_file_path.data, O_RDONLY | O_CLOEXEC);
     }
     
+    if(file_descriptor == -1) failure = 1;
+    
     while(true){
         u64 bytes_left = (buffer_size - buffer_at);
         ssize_t bytes_read = read(file_descriptor, buffer + buffer_at, bytes_left);
@@ -290,6 +306,11 @@ static struct file *directory_tree_load_file(struct context *context, struct dir
     
     close(file_descriptor);
 #endif
+    
+    if(failure){
+        report_error(context, site, "Could not open file '%.*s'.", absolute_file_path.size, absolute_file_path.data);
+        return null;
+    }
     
     u64 file_size = buffer_at;
     context->arena->current = buffer + buffer_at;
@@ -353,7 +374,7 @@ static struct file *directory_tree_load_file(struct context *context, struct dir
     return file;
 }
 
-static struct file *try_to_resolve_include_in_directory_tree(struct context *context, struct directory_node *directory, struct string include_string){
+static struct file *try_to_resolve_include_in_directory_tree(struct context *context, struct directory_node *directory, struct string include_string, struct token *site){
     // 
     // Walk the include string one component at a time.
     // 
@@ -371,7 +392,7 @@ static struct file *try_to_resolve_include_in_directory_tree(struct context *con
         if(!directory->is_populated){
             if(atomic_compare_and_swap_u32(&directory->populate_claim, 1, 0) == 0){
                 // We are the first one and should populate the directory.
-                populate_directory(context, directory);
+                populate_directory(context, directory, site);
                 atomic_store(u32, directory->is_populated, 1);
             }else{
                 // We are not the thread that is supposed to populate.
@@ -407,7 +428,7 @@ static struct file *try_to_resolve_include_in_directory_tree(struct context *con
             
             if(atomic_compare_and_swap_u64((u64 *)&entry->file, (u64)-1, 0) == 0){
                 // We are the first one and should load the file.
-                struct file *file = directory_tree_load_file(context, directory, component);
+                struct file *file = directory_tree_load_file(context, directory, component, site);
                 atomic_store(struct file *, entry->file, file);
                 return file;
             }else{
@@ -421,16 +442,17 @@ static struct file *try_to_resolve_include_in_directory_tree(struct context *con
     }
 }
 
-static struct file *get_or_load_file_for_include_string(struct context *context, struct directory_node *parent_file, struct string include_string, int is_system_include){
+static struct file *get_or_load_file_for_include_string(struct context *context, struct directory_node *parent_file, struct string include_string, int is_system_include, struct token *site){
+    
     
     if(!is_system_include){
-        struct file *file = try_to_resolve_include_in_directory_tree(context, parent_file, include_string);
+        struct file *file = try_to_resolve_include_in_directory_tree(context, parent_file, include_string, site);
         if(file) return file;
     }
     
     for(smm index = 0; index < globals.include_directory_roots.count; index++){
         struct directory_node *system_include_directory = globals.include_directory_roots.data[index];
-        struct file *file = try_to_resolve_include_in_directory_tree(context, system_include_directory, include_string);
+        struct file *file = try_to_resolve_include_in_directory_tree(context, system_include_directory, include_string, site);
         if(file) return file;
     }
     

@@ -2481,7 +2481,7 @@ func s64 static_if_evaluate(struct context *context){
                 
                 // @note: I assume that you will include the thing if you use __has_include on it... so we already load the thing here.
                 struct directory_node *directory_node = context->include_stack.nodes[context->include_stack.size-1].file->directory;
-                struct file *file = get_or_load_file_for_include_string(context, directory_node, file_name, is_system_include);
+                struct file *file = get_or_load_file_for_include_string(context, directory_node, file_name, is_system_include, got_paren);
                 
                 value = (file != null);
                 is_unsigned = 0;
@@ -2904,7 +2904,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
         
         main_file = file;
     }else{
-        main_file = directory_tree_load_file(context, root_file_directory, root_file_name);
+        main_file = directory_tree_load_file(context, root_file_directory, root_file_name, &globals.invalid_token);
     }
     
     if(globals.cli_options.show_includes){
@@ -3086,7 +3086,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             int is_system_include = false;
                             struct string file_name = parse_include_string_after_it_has_been_preprocessed(context, postponed_directive.directive, &is_system_include);
                             
-                            struct file *file = get_or_load_file_for_include_string(context, include_file->directory, file_name, is_system_include);
+                            struct file *file = get_or_load_file_for_include_string(context, include_file->directory, file_name, is_system_include, postponed_directive.directive);
                             if(!file){
                                 report_error(context, postponed_directive.directive, "'%.*s' include file not found.", file_name.size, file_name.data);
                                 goto end;
@@ -4191,7 +4191,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             got_newline = true;
                             
                             struct directory_node *directory = context->include_stack.nodes[context->include_stack.size-1].file->directory;
-                            struct file *file = get_or_load_file_for_include_string(context, directory, file_name, is_system_include);
+                            struct file *file = get_or_load_file_for_include_string(context, directory, file_name, is_system_include, &directive);
                             if(!file){
                                 report_error(context, &directive, "'%.*s' include file not found.", file_name.size, file_name.data);
                                 goto end;
@@ -4236,7 +4236,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                         
                         for(smm index = 0; index < globals.include_directory_roots.count; index++){
                             struct directory_node *system_include_directory = globals.include_directory_roots.data[index];
-                            struct file *file = try_to_resolve_include_in_directory_tree(context, system_include_directory, file_name);
+                            struct file *file = try_to_resolve_include_in_directory_tree(context, system_include_directory, file_name, &directive);
                             if(file == parent_file){
                                 parent_found = 1;
                             }else if(parent_found && file){
