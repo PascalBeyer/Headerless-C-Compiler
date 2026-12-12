@@ -3488,7 +3488,7 @@ func void worker_preprocess_file(struct context *context, struct work_queue_entr
         if(start_pragma_pack_node != context->pragma_pack_stack.first){
             
             int handled = false;
-            if(start_pragma_pack_node->next == context->pragma_pack_stack.first){
+            if(start_pragma_pack_node && start_pragma_pack_node->next == context->pragma_pack_stack.first){
                 // 
                 // Stupid hack for stuff like:
                 //    
