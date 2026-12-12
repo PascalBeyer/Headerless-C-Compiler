@@ -31,21 +31,6 @@ func b32 skip_until_tokens_are_balanced(struct context *context, struct token *i
     return true;
 }
 
-
-func void _parser_sleep(struct context *context, struct token *sleep_on, u32 line, enum sleep_purpose purpose){
-    if(context->should_sleep) return;
-    assert(sleep_on);
-    
-    context->should_sleep          = true;
-    context->should_exit_statement = true;
-    context->sleep_on              = sleep_on;
-    context->sleep_purpose         = purpose;
-    
-    debug_only(context->sleep_line = line;);
-}
-#define parser_sleep(context, sleep_on, purpose) _parser_sleep(context, sleep_on, __LINE__, purpose)
-
-
 func struct string report_type_mismatch__internal(struct context *context, char *prefix, struct ast_type *type, enum ast_kind *defined_type){
     struct string ret = zero_struct;
     
@@ -11517,23 +11502,22 @@ func struct token *parse_declarator(struct context *context, struct declaration_
                 have_nested_declarator = true;
             }
             
-            if(declarator_kind_flags & DECLARATOR_identifier){
+            if((declarator_kind_flags & DECLARATOR_identifier) && peek_token(context, TOKEN_identifier)){
                 // If we also allow direct-declarators, we have the special case of an identifier.
                 // For an identifier we have the cases:
                 //     
-                //     int (typename a) = function returning int with argument of type 'typename'.
-                //     int (a)          = integer declaration with name 'a'.
+                //     int (typename) = function returning int with argument of type 'typename'.
+                //     int (a)        = integer declaration with name 'a'.
                 // 
                 // Where the first one is not a nested declarator, but the second one is.
                 // 
-                // @cleanup: Currently, this will depend on the order we are compiling stuff in, 
-                //           which is bad.
-                //                                                             -Pascal Beyer 04.10.2024
-                struct token *maybe_typedef = peek_token(context, TOKEN_identifier);
-                if(maybe_typedef){
-                    struct ast_declaration *ast_typedef = lookup_typedef(context, context->current_compilation_unit, maybe_typedef);
-                    if(!ast_typedef) have_nested_declarator = true;
-                }
+                // We cannot sleep on a/typename, as for a nested declarator, it will never wake up.
+                // Because we want compilation to be independent of compilation order, we have to make a decision here,
+                // purely on a syntactical level. So for now we say its a nested declarator!
+                // 
+                // Maybe, in the future, the 'is_token_static_table' situation will cover cases like this.
+                // 
+                have_nested_declarator = true;
             }
         }
         

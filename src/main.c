@@ -1788,9 +1788,27 @@ static struct ast_type *lookup_unresolved_type(struct ast_type *type){
     return resolved;
 }
 
+func void _parser_sleep(struct context *context, struct token *sleep_on, u32 line, enum sleep_purpose purpose){
+    if(context->should_sleep) return;
+    assert(sleep_on);
+    
+    context->should_sleep          = true;
+    context->should_exit_statement = true;
+    context->sleep_on              = sleep_on;
+    context->sleep_purpose         = purpose;
+    
+    debug_only(context->sleep_line = line;);
+}
+#define parser_sleep(context, sleep_on, purpose) _parser_sleep(context, sleep_on, __LINE__, purpose)
+
 func struct ast_declaration *lookup_typedef(struct context *context, struct compilation_unit *compilation_unit, struct token *type_name){
     struct ast_declaration *decl = lookup_declaration(context->current_scope, compilation_unit, type_name->atom);
-    if(!decl) return null;
+    if(!decl){
+        if(globals.compile_stage < COMPILE_STAGE_parse_function){
+            parser_sleep(context, type_name, SLEEP_on_decl);
+        }
+        return null;
+    }
     
     if(decl->kind != IR_typedef) return null;
     
