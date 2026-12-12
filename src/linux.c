@@ -464,7 +464,16 @@ void os_file_iterator_free(struct os_file_iterator *iterator){
 }
 
 int os_file_iterator_is_directory(struct os_file_iterator *iterator){
-    return (iterator->directory_entry->d_type == DT_DIR);
+    if(iterator->directory_entry->d_type == DT_DIR) return 1;
+    
+    if(iterator->directory_entry->d_type == DT_UNKNOWN || iterator->directory_entry->d_type == DT_LNK){
+        struct stat file_info;
+        if(fstatat(dirfd(iterator->directory_handle), iterator->directory_entry->d_name, &file_info, 0) == 0){
+            return S_ISDIR(file_info.st_mode) ? 1 : 0;
+        }
+    }
+    
+    return 0;
 }
 
 // stupid recursive version as I do not wanna allocate
