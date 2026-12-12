@@ -8840,9 +8840,6 @@ case TOKEN_##type_name:{                                                 \
                         compound->base.size = (size + (alignment - 1)) & ~(alignment - 1); // @cleanup: overflow
                         compound->base.alignment = alignment;
                         compound->compilation_unit = context->current_compilation_unit;
-                        if(name){
-                            register_compound_type(context, &compound->base, compound->identifier);
-                        }
                     }
                     
                     struct declaration_specifiers trailing_attributes = {0};
@@ -8952,6 +8949,14 @@ case TOKEN_##type_name:{                                                 \
                         }
                         
                         compound->base.flags |= TYPE_FLAG_is_transparent_union;
+                    }
+                    
+                    //
+                    // Register the tag only now that trailing attributes have finalized
+                    // its size, alignment and member offsets.
+                    //
+                    if(name){
+                        register_compound_type(context, &compound->base, compound->identifier);
                     }
                     
                     specifiers->type = &compound->base;
