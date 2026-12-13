@@ -312,9 +312,6 @@ __declspec(dllimport) DWORD __stdcall GetCurrentThreadId(void);
 #define INFINITE            0xFFFFFFFF  // Infinite timeout
 __declspec(dllimport) DWORD __stdcall WaitForSingleObject(HANDLE hHandle,DWORD dwMilliseconds);
 __declspec(dllimport) DWORD __stdcall WaitForMultipleObjects(DWORD nCount,HANDLE * lpHandles,BOOL bWaitAll,DWORD dwMilliseconds);
-__declspec(dllimport) HANDLE __stdcall CreateEventA(LPSECURITY_ATTRIBUTES lpEventAttributes, BOOL bManualReset, BOOL bInitialState, LPCSTR lpName);
-__declspec(dllimport) BOOL __stdcall SetEvent(HANDLE hEvent);
-__declspec(dllimport) BOOL __stdcall ResetEvent(HANDLE hEvent);
 
 __declspec(dllimport) HANDLE __stdcall CreateSemaphoreA(LPSECURITY_ATTRIBUTES lpSemaphoreAttributes,LONG lInitialCount,LONG lMaximumCount,LPCSTR lpName);
 __declspec(dllimport) BOOL __stdcall ReleaseSemaphore(HANDLE hSemaphore,LONG lReleaseCount,LPLONG lpPreviousCount);
@@ -945,10 +942,6 @@ static u32 os_print_string(char *string, smm length){
     return chars_written;
 }
 
-static void os_wait_for_event(HANDLE event){
-    WaitForSingleObject(event, INFINITE);
-}
-
 static struct string os_get_working_directory(struct memory_arena *arena){
     struct string working_directory = {0};
     // GetCurrentDirectory with 0 returns the size of the buffer including the null terminator
@@ -1109,12 +1102,16 @@ func struct parsed_command_line parse_command_line(char *command_line){
     return ret;
 }
 
-HANDLE os_create_event(void){
-    return CreateEventA(0, true, 0, 0);
+HANDLE os_create_semaphore(void){
+    return CreateSemaphoreA(0, 0, 0x7fffffff, 0);
 }
 
-void os_destroy_event(HANDLE event){
-    CloseHandle(event);
+void os_set_semaphore(HANDLE event, int count){
+    ReleaseSemaphore(event, count, 0);
+}
+
+static void os_wait_for_semaphore(HANDLE event){
+    WaitForSingleObject(event, INFINITE);
 }
 
 __declspec(dllimport) int __stdcall MultiByteToWideChar(UINT CodePage, DWORD dwFlags, const char *lpMultiByteStr, int cbMultiByte, wchar_t *lpWideCharStr, int cchWideChar);

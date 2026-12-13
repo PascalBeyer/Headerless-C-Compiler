@@ -45,8 +45,14 @@ struct work_queue{
         m128 mem;
     };
     
-    // incremented when pushed on, decremented if work is finished
+    // Counts the amount of work entries that are either in the queue
+    // waiting to be processed or currently being processed by a worker thread.
     smm work_entries_in_flight;
+    
+    // Counts the amount of threads currently waiting on the `globals.work_queue_semaphore`.
+    // Used in combination with the above to calculate how many threads to wake when adding work
+    // to the queue.
+    smm sleepers;
 };
 
 //_____________________________________________________________________________________________________________________
@@ -539,7 +545,7 @@ static struct{
     struct work_queue work_queue_parse_global_scope_entries;
     struct work_queue work_queue_parse_functions;
     struct work_queue work_queue_emit_code;
-    HANDLE wake_event;
+    HANDLE work_queue_semaphore;
     
     struct file invalid_file;
     
@@ -1348,8 +1354,6 @@ func void work_queue_append_list(struct work_queue *queue, struct work_queue_ent
     
     struct work_queue_entry *end;
     
-    int queue_was_empty = 0;
-    
     while(true){
         end = atomic_load(struct work_queue_entry *, queue->end);
         if(!end){ // queue is empty
@@ -1357,10 +1361,7 @@ func void work_queue_append_list(struct work_queue *queue, struct work_queue_ent
             mem.begin = list_begin;
             mem.end = list_end;
             b32 success = atomic_compare_and_swap_128(&queue->mem, mem.mem, &(m128)zero_struct);
-            if(success){
-                queue_was_empty = 1;
-                goto end;
-            }
+            if(success) goto appended;
             continue;
         }
         if(atomic_compare_and_swap(&queue->end, list_end, end) == end) break;
@@ -1369,13 +1370,15 @@ func void work_queue_append_list(struct work_queue *queue, struct work_queue_ent
     // @cleanup: should this write be atomic?
     end->next = list_begin;
     
-    end:;
+    appended:;
     
-    if(queue_was_empty && globals.wake_event){
-#if _WIN32
-        SetEvent(globals.wake_event);
-        ResetEvent(globals.wake_event);
-#endif
+    smm sleepers = atomic_load(smm, queue->sleepers);
+    if(sleepers > 0){
+        smm active    = globals.thread_count - sleepers;
+        smm shortfall = atomic_load(smm, queue->work_entries_in_flight) - active;
+        if(shortfall > 0){
+            os_set_semaphore(globals.work_queue_semaphore, (int)min_of(shortfall, sleepers));
+        }
     }
 }
 
@@ -3867,8 +3870,8 @@ func void worker_emit_code(struct context *context, struct work_queue_entry *wor
     }
 }
 
-func int worker_work(struct context *context, struct work_queue *queue, void (*worker)(struct context *context, struct work_queue_entry *work)){
-    struct work_queue_entry *work = work_queue_get_work(queue);
+func int worker_work(struct context *context, struct work_queue *queue, void (*worker)(struct context *context, struct work_queue_entry *work), struct work_queue_entry *work){
+    if(!work) work = work_queue_get_work(queue);
     if(!work) return 0;
     
     struct temporary_memory scratch_temp = begin_temporary_memory(&context->scratch);
@@ -3911,12 +3914,36 @@ func u32 work_thread_proc(void *param){
             [COMPILE_STAGE_emit_code]                  = {.queue = &globals.work_queue_emit_code,                  .worker = worker_emit_code },
         };
         
+        struct work_queue *queue = stage_data[stage].queue;
+        
         while(globals.compile_stage == stage){
-            int should_continue = worker_work(context, stage_data[stage].queue, stage_data[stage].worker);
+            // 
+            // Work until the work-queue is empty.
+            // 
+            if(worker_work(context, queue, stage_data[stage].worker, null)) continue;
             
-            if(!should_continue){
-                os_wait_for_event(globals.wake_event);
+            // 
+            // Add us as a sleeper, then re-check if the work-queue is empty.
+            // This is necessary, as someone could add a work entry before the sleeper 
+            // is added, but after we checked the work-queue.
+            // That producer would then think it does not need to wake as there are no sleepers.
+            // 
+            
+            atomic_add(&queue->sleepers, +1);
+            struct work_queue_entry *work = work_queue_get_work(queue);
+            
+            if(work){
+                atomic_add(&queue->sleepers, -1);
+                worker_work(context, queue, stage_data[stage].worker, work);
+                continue;
             }
+            
+            // 
+            // There was no work for us, sleep until there is.
+            // 
+            
+            os_wait_for_semaphore(globals.work_queue_semaphore);
+            atomic_add(&queue->sleepers, -1);
         }
     }
     
@@ -5351,7 +5378,7 @@ globals.typedef_##postfix = (struct ast_type){                                  
         seh_filter_function_type->flags |= FUNCTION_TYPE_FLAGS_is_seh_filter;
         globals.seh_filter_funtion_type = seh_filter_function_type;
         
-        globals.wake_event = os_create_event();
+        globals.work_queue_semaphore = os_create_semaphore();
         
         globals.declaration_sleeper_table = sleeper_table_create(1 << 8);
         globals.compound_sleeper_table = sleeper_table_create(1 << 8);
@@ -5743,7 +5770,7 @@ globals.typedef_##postfix = (struct ast_type){                                  
         os_create_thread(work_thread_proc, &thread_infos[thread_index]);
     }
     
-    while(globals.work_queue_tokenize_files.work_entries_in_flight > 0) worker_work(context, &globals.work_queue_tokenize_files, worker_preprocess_file);
+    while(globals.work_queue_tokenize_files.work_entries_in_flight > 0) worker_work(context, &globals.work_queue_tokenize_files, worker_preprocess_file, null);
     
     // Ensure that all thread wrote in `thread_infos[thread_index].context`.
     for(u32 thread_index = 1; thread_index < thread_count; thread_index++){
@@ -5884,10 +5911,11 @@ globals.typedef_##postfix = (struct ast_type){                                  
     // In the end of this phase all types and global declarations are known.
     
     globals.compile_stage = COMPILE_STAGE_parse_global_scope_entries;
+    os_set_semaphore(globals.work_queue_semaphore, (int)globals.thread_count);
     
     stage_two_parsing_time = os_get_time_in_seconds();
     
-    while(globals.work_queue_parse_global_scope_entries.work_entries_in_flight > 0) worker_work(context, &globals.work_queue_parse_global_scope_entries, worker_parse_global_scope_entry);
+    while(globals.work_queue_parse_global_scope_entries.work_entries_in_flight > 0) worker_work(context, &globals.work_queue_parse_global_scope_entries, worker_parse_global_scope_entry, null);
     
     assert(globals.work_queue_parse_global_scope_entries.work_entries_in_flight == 0);
     if(globals.an_error_has_occurred) goto end;
@@ -6015,9 +6043,10 @@ globals.typedef_##postfix = (struct ast_type){                                  
                     print_warning_or_error_reports(context);
                     
                     globals.compile_stage = COMPILE_STAGE_parse_global_scope_entries; // We are back!
+                    os_set_semaphore(globals.work_queue_semaphore, (int)globals.thread_count);
                     
                     // Parse the new file.
-                    while(globals.work_queue_parse_global_scope_entries.work_entries_in_flight > 0) worker_work(context, &globals.work_queue_parse_global_scope_entries, worker_parse_global_scope_entry);
+                    while(globals.work_queue_parse_global_scope_entries.work_entries_in_flight > 0) worker_work(context, &globals.work_queue_parse_global_scope_entries, worker_parse_global_scope_entry, null);
                     
                     atom = atom_for_string(string("_start"));
                 }
@@ -6089,14 +6118,10 @@ globals.typedef_##postfix = (struct ast_type){                                  
     // MSVC makes this actually necessary, as a dead function might call a dll-import which is not linked against.
     
     globals.compile_stage = COMPILE_STAGE_parse_function;
-    
-#if _WIN32
-    SetEvent(globals.wake_event);
-    ResetEvent(globals.wake_event);
-#endif
+    os_set_semaphore(globals.work_queue_semaphore, (int)globals.thread_count);
     
     while(globals.work_queue_parse_functions.work_entries_in_flight > 0){
-        worker_work(context, &globals.work_queue_parse_functions, worker_parse_function);
+        worker_work(context, &globals.work_queue_parse_functions, worker_parse_function, null);
         assert(!context->should_sleep);
     }
     
@@ -6186,6 +6211,7 @@ globals.typedef_##postfix = (struct ast_type){                                  
     // At this point all parsing is complete and there should not really be any errors anymore.
     
     globals.compile_stage = COMPILE_STAGE_emit_code;
+    os_set_semaphore(globals.work_queue_semaphore, (int)globals.thread_count);
     
     if(!globals.compile_to_object){
         // If we are not compiling to an object file, we should now be loading / parsing all of the libraries.
@@ -6686,7 +6712,7 @@ globals.typedef_##postfix = (struct ast_type){                                  
         goto end;
     }
     
-    while(globals.work_queue_emit_code.work_entries_in_flight > 0) worker_work(context, &globals.work_queue_emit_code, worker_emit_code);
+    while(globals.work_queue_emit_code.work_entries_in_flight > 0) worker_work(context, &globals.work_queue_emit_code, worker_emit_code, null);
     assert(globals.work_queue_emit_code.work_entries_in_flight == 0);
     if(globals.an_error_has_occurred) goto end;
     
@@ -6708,8 +6734,6 @@ globals.typedef_##postfix = (struct ast_type){                                  
             globals.an_error_has_occurred = true;
         }
     }
-    
-    
     
     stage_three_emit_code_time = os_get_time_in_seconds() - stage_three_emit_code_time;
     
@@ -6756,9 +6780,9 @@ globals.typedef_##postfix = (struct ast_type){                                  
     
     end:; 
     
-    if(globals.wake_event){
-        os_destroy_event(globals.wake_event);
-        globals.wake_event = 0;
+    if(globals.work_queue_semaphore){
+        os_close_handle(globals.work_queue_semaphore);
+        globals.work_queue_semaphore = 0;
     }
     
     print_warning_or_error_reports(context);
@@ -6806,9 +6830,7 @@ globals.typedef_##postfix = (struct ast_type){                                  
     
     // signal all the threads to sleep, this right now is only here to time the threads
     globals.threads_should_exit = true;
-    #if _WIN32
-    SetEvent(globals.wake_event);
-    #endif
+    os_set_semaphore(globals.work_queue_semaphore, (int)globals.thread_count);
     
     smm amount_of_lines_preprocessed = 0;
     smm amount_of_lines = 0;

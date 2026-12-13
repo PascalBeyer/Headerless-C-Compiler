@@ -574,17 +574,18 @@ static f64 os_get_time_in_seconds(void){
     return (f64)ts.tv_sec + (f64)ts.tv_nsec * 1e-9;
 }
 
-HANDLE os_create_event(void){
-    return eventfd(0, 0);
+HANDLE os_create_semaphore(void){
+    return eventfd(0, EFD_SEMAPHORE);
 }
 
-void os_destroy_event(HANDLE event){
-    if(event >= 0) close(event);
+void os_set_semaphore(HANDLE event, int count){
+    u64 value = count;
+    while(write(event, &value, sizeof(value)) < 0 && errno == EINTR){}
 }
 
-void os_wait_for_event(HANDLE event){
+void os_wait_for_semaphore(HANDLE event){
     u64 value;
-    read(event, &value, sizeof(value));
+    while(read(event, &value, sizeof(value)) < 0 && errno == EINTR){}
 }
 
 
