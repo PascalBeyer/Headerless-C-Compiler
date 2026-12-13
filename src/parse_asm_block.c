@@ -1551,6 +1551,7 @@ func struct asm_instruction *parse_asm_instruction(struct context *context){
         
         struct token *operand_token = get_current_token(context);
         struct asm_operand operand = parse_asm_operand(context);
+        if(operand.kind == ASM_ARG_invalid) return null;
         
         char *error = check_asm_operand(&operand, desired_operand_flags);
         if(error){
