@@ -3699,6 +3699,7 @@ void emit_code_for_function__internal(struct context *context, struct ast_functi
                         }
                     }break;
                     
+                    case IR_TYPE_atomic_s8:
                     case IR_TYPE_s8:{
                         loc = emit_integer_cast(context, loc, &globals.typedef_u32, two_byte_opcode(MOVE_WITH_SIGN_EXTENSION_REG_REGM8));
                         struct emit_location *ret = emit_location_loaded(context, destination_type, allocate_register(context, REGISTER_KIND_xmm));
@@ -3706,6 +3707,7 @@ void emit_code_for_function__internal(struct context *context, struct ast_functi
                         free_emit_location(context, loc);
                         loc = ret;
                     }break;
+                    case IR_TYPE_atomic_s16:
                     case IR_TYPE_s16:{
                         loc = emit_integer_cast(context, loc, &globals.typedef_u32, two_byte_opcode(MOVE_WITH_SIGN_EXTENSION_REG_REGM16));
                         struct emit_location *ret = emit_location_loaded(context, destination_type, allocate_register(context, REGISTER_KIND_xmm));
@@ -3713,6 +3715,7 @@ void emit_code_for_function__internal(struct context *context, struct ast_functi
                         free_emit_location(context, loc);
                         loc = ret;
                     }break;
+                    case IR_TYPE_atomic_s32: case IR_TYPE_atomic_s64:
                     case IR_TYPE_s32: case IR_TYPE_s64:{
                         struct emit_location *ret = emit_location_loaded(context, destination_type, allocate_register(context, REGISTER_KIND_xmm));
                         
@@ -3727,6 +3730,9 @@ void emit_code_for_function__internal(struct context *context, struct ast_functi
                         loc = ret;
                     }break;
                     
+                    case IR_TYPE_bool:
+                    case IR_TYPE_atomic_bool:
+                    case IR_TYPE_atomic_u8:
                     case IR_TYPE_u8:{
                         loc = emit_integer_cast(context, loc, &globals.typedef_u32, two_byte_opcode(MOVE_WITH_ZERO_EXTENSION_REG_REGM8));
                         struct emit_location *ret = emit_location_loaded(context, destination_type, allocate_register(context, REGISTER_KIND_xmm));
@@ -3734,6 +3740,7 @@ void emit_code_for_function__internal(struct context *context, struct ast_functi
                         free_emit_location(context, loc);
                         loc = ret;
                     }break;
+                    case IR_TYPE_atomic_u16:
                     case IR_TYPE_u16:{
                         loc = emit_integer_cast(context, loc, &globals.typedef_u32, two_byte_opcode(MOVE_WITH_ZERO_EXTENSION_REG_REGM16));
                         struct emit_location *ret = emit_location_loaded(context, destination_type, allocate_register(context, REGISTER_KIND_xmm));
@@ -3741,6 +3748,7 @@ void emit_code_for_function__internal(struct context *context, struct ast_functi
                         free_emit_location(context, loc);
                         loc = ret;
                     }break;
+                    case IR_TYPE_atomic_u32:
                     case IR_TYPE_u32:{
                         loc = emit_integer_cast(context, loc, &globals.typedef_u32, one_byte_opcode(MOVE_REG_REGM));
                         struct emit_location *ret = emit_location_loaded(context, destination_type, allocate_register(context, REGISTER_KIND_xmm));
@@ -3749,6 +3757,7 @@ void emit_code_for_function__internal(struct context *context, struct ast_functi
                         loc = ret;
                     }break;
                     
+                    case IR_TYPE_atomic_u64:
                     case IR_TYPE_u64:{
                         enum register_encoding reg = allocate_register(context, REGISTER_KIND_xmm);
                         
