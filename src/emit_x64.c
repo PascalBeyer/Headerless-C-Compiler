@@ -5870,6 +5870,12 @@ void emit_code_for_function__internal(struct context *context, struct ast_functi
                 emit_location_stack[emit_location_stack_at-2] = copy;
             }break;
             
+            case IR_push_invalid:{
+                ir_arena_at += sizeof(struct ir);
+                emit_location_stack_at += 1;
+                emit_location_stack[emit_location_stack_at-1] = null;
+            }break;
+            
             case IR_nop:{
                 ir_arena_at += sizeof(struct ir);
             }break;
