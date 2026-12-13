@@ -258,8 +258,8 @@ struct os_file os_load_file(char *file_name, void *buffer, smm buffer_size){
         goto cleanup;
     }
     
-    ssize_t bytes_read = 0;
-    do{
+    u64 bytes_read = 0;
+    while(bytes_read < ret.size){
         
         // ssize_t read(int fd, void *buf, size_t count);
         // 'return value' - on success number of bytes read, might be less then requested because read() was
@@ -267,12 +267,15 @@ struct os_file os_load_file(char *file_name, void *buffer, smm buffer_size){
         // 'fd'           - file descriptor of the file to read
         // 'buf'          - buffer that receives the file
         // 'count'        - size of the buffer that receives the file
-        ssize_t size_read = read(file_descriptor, buffer, buffer_size);
-        if(size_read < 0) goto cleanup; // error
-        if(size_read == 0) break; // we are done
+        ssize_t size_read = read(file_descriptor, (u8 *)buffer + bytes_read, ret.size - bytes_read);
+        if(size_read < 0){
+            if(errno == EINTR) continue;
+            goto cleanup; // error
+        }
+        if(size_read == 0) break; // short file / EOF
         
-        bytes_read += size_read;
-    }while(bytes_read < ret.size);
+        bytes_read += (u64)size_read;
+    }
     
     ret.memory = buffer;
     

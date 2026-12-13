@@ -349,11 +349,14 @@ static struct file *directory_tree_load_file(struct context *context, struct dir
     while(true){
         u64 bytes_left = (buffer_size - buffer_at);
         ssize_t bytes_read = read(file_descriptor, buffer + buffer_at, bytes_left);
-        if(bytes_read == EINTR) continue;
-        if(bytes_read < 0) break;
+        if(bytes_read < 0){
+            if(errno == EINTR) continue;
+            break;
+        }
+        if(bytes_read == 0) break; // EOF
         
         buffer_at += bytes_read;
-        if(bytes_read < bytes_left) break;
+        if((u64)bytes_read < bytes_left) break;
         
         if(buffer_at == buffer_size){
             push_uninitialized_data(context->arena, u8, buffer_size);
