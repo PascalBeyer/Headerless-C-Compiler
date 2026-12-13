@@ -568,6 +568,7 @@ static struct{
     struct atom keyword_dllimport;
     struct atom keyword_dllexport;
     struct atom keyword_selectany;
+    struct atom keyword_weak;
     struct atom keyword_used;
     struct atom keyword_unused;
     struct atom keyword_alias;
@@ -2057,6 +2058,8 @@ func struct ast_declaration *register_declaration(struct context *context, struc
                 }
             }
             
+            // '__attribute__((weak))' on either declaration makes the symbol weak.
+            if(decl->flags & DECLARATION_FLAGS_is_weak) redecl->flags |= DECLARATION_FLAGS_is_weak;
             if(decl->flags & DECLARATION_FLAGS_is_used) redecl->flags |= DECLARATION_FLAGS_is_used;
             if(decl->flags & DECLARATION_FLAGS_is_unused) redecl->flags |= DECLARATION_FLAGS_is_unused;
             
@@ -5176,6 +5179,7 @@ globals.typedef_##postfix = (struct ast_type){                                  
         globals.keyword_Noreturn    = atom_for_string(string("_Noreturn"));
         globals.keyword_noinline    = atom_for_string(string("noinline"));
         globals.keyword_selectany   = atom_for_string(string("selectany"));
+        globals.keyword_weak        = atom_for_string(string("weak"));
         globals.keyword_used        = atom_for_string(string("used"));
         globals.keyword_unused      = atom_for_string(string("unused"));
         globals.keyword_alias       = atom_for_string(string("alias"));

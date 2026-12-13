@@ -8169,6 +8169,8 @@ func void parse_extended_attribute(struct context *context, struct declaration_s
             expect_token(context, TOKEN_closed_paren, "Expected ')' at the end of vector_size attribute.");
         }else if(atoms_match(directive_string, globals.keyword_selectany)){
             check_and_set_declaration_specifier_flag(context, specifiers, SPECIFIER_selectany, directive, "__declspec(selectany)");
+        }else if(atoms_match(directive_string, globals.keyword_weak)){
+            check_and_set_declaration_specifier_flag(context, specifiers, SPECIFIER_weak, directive, "__attribute__((weak))");
         }else if(atoms_match(directive_string, globals.keyword_used)){
             check_and_set_declaration_specifier_flag(context, specifiers, SPECIFIER_used, directive, "__attribute__((used))");
         }else if(atoms_match(directive_string, globals.keyword_unused)){
@@ -9499,9 +9501,9 @@ case TOKEN_##type_name:{                                                 \
     if(specifiers->specifier_flags & SPECIFIER_inline){
         if(specifiers->specifier_flags & SPECIFIER_extern){
             // 
-            // extern inline acts as select any.
+            // extern inline acts as weak/selectany.
             // 
-            specifiers->specifier_flags |= SPECIFIER_selectany;
+            specifiers->specifier_flags |= (SPECIFIER_selectany|SPECIFIER_weak);
         }else{
             //
             // If not explicitly extern, inline implies static.
@@ -9740,6 +9742,7 @@ func struct declaration_list parse_declaration_list(struct context *context, str
             if(specifiers.specifier_flags & SPECIFIER_extern)    function->as_decl.flags |= DECLARATION_FLAGS_is_extern;
             if(specifiers.specifier_flags & SPECIFIER_static)    function->as_decl.flags |= DECLARATION_FLAGS_is_static;
             if(specifiers.specifier_flags & SPECIFIER_selectany) function->as_decl.flags |= DECLARATION_FLAGS_is_selectany;
+            if(specifiers.specifier_flags & SPECIFIER_weak)      function->as_decl.flags |= DECLARATION_FLAGS_is_weak;
             if(specifiers.specifier_flags & SPECIFIER_used)      function->as_decl.flags |= DECLARATION_FLAGS_is_used;
             if(specifiers.specifier_flags & SPECIFIER_unused)    function->as_decl.flags |= DECLARATION_FLAGS_is_unused;
             
@@ -9981,6 +9984,7 @@ func struct declaration_list parse_declaration_list(struct context *context, str
             
             if(specifiers.specifier_flags & SPECIFIER_extern)    decl->flags |= DECLARATION_FLAGS_is_extern;
             if(specifiers.specifier_flags & SPECIFIER_selectany) decl->flags |= DECLARATION_FLAGS_is_selectany;
+            if(specifiers.specifier_flags & SPECIFIER_weak)      decl->flags |= DECLARATION_FLAGS_is_weak;
             if(specifiers.specifier_flags & SPECIFIER_used)      decl->flags |= DECLARATION_FLAGS_is_used;
             if(specifiers.specifier_flags & SPECIFIER_unused)    decl->flags |= DECLARATION_FLAGS_is_unused;
             

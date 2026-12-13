@@ -3753,7 +3753,8 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
         function->symbol_table_index = symbol_count;
         // 'extern inline' functions are emitted as weak symbols so that the
         // definitions from multiple translation units can be merged.
-        u8 binding = (function->as_decl.flags & DECLARATION_FLAGS_is_selectany) ? STB_WEAK : STB_GLOBAL;
+        // '__attribute__((weak))' functions are weak as well.
+        u8 binding = (function->as_decl.flags & DECLARATION_FLAGS_is_weak) ? STB_WEAK : STB_GLOBAL;
         push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, &function->as_decl, symbol_count), binding, STT_FUNC, (u16)text_section_index, (u64)function->relative_virtual_address, (u64)function->byte_size);
         symbol_count += 1;
     }
@@ -3763,8 +3764,10 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
         
         if(decl->flags & (DECLARATION_FLAGS_is_static | DECLARATION_FLAGS_is_local_persist | DECLARATION_FLAGS_is_unnamed)) continue;
         
+        u8 binding = (decl->flags & DECLARATION_FLAGS_is_weak) ? STB_WEAK : STB_GLOBAL;
+        
         decl->symbol_table_index = symbol_count;
-        push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, decl, symbol_count), STB_GLOBAL, STT_OBJECT, (u16)data_section_index, (u64)decl->relative_virtual_address, (u64)get_declaration_size(decl));
+        push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, decl, symbol_count), binding, STT_OBJECT, (u16)data_section_index, (u64)decl->relative_virtual_address, (u64)get_declaration_size(decl));
         symbol_count += 1;
     }
     
@@ -3773,8 +3776,10 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
         
         if(decl->flags & (DECLARATION_FLAGS_is_static | DECLARATION_FLAGS_is_local_persist | DECLARATION_FLAGS_is_unnamed)) continue;
         
+        u8 binding = (decl->flags & DECLARATION_FLAGS_is_weak) ? STB_WEAK : STB_GLOBAL;
+        
         decl->symbol_table_index = symbol_count;
-        push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, decl, symbol_count), STB_GLOBAL, STT_OBJECT, (u16)bss_section_index, (u64)decl->relative_virtual_address, (u64)get_declaration_size(decl));
+        push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, decl, symbol_count), binding, STT_OBJECT, (u16)bss_section_index, (u64)decl->relative_virtual_address, (u64)get_declaration_size(decl));
         symbol_count += 1;
     }
     
@@ -3783,8 +3788,10 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
         
         if(decl->flags & (DECLARATION_FLAGS_is_static | DECLARATION_FLAGS_is_local_persist | DECLARATION_FLAGS_is_unnamed)) continue;
         
+        u8 binding = (decl->flags & DECLARATION_FLAGS_is_weak) ? STB_WEAK : STB_GLOBAL;
+        
         decl->symbol_table_index = symbol_count;
-        push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, decl, symbol_count), STB_GLOBAL, STT_TLS, (u16)tdata_section_index, (u64)decl->relative_virtual_address, (u64)get_declaration_size(decl));
+        push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, decl, symbol_count), binding, STT_TLS, (u16)tdata_section_index, (u64)decl->relative_virtual_address, (u64)get_declaration_size(decl));
         symbol_count += 1;
     }
     
@@ -3820,6 +3827,7 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
         struct ast_function *function = (struct ast_function *)it->value;
         
         function->symbol_table_index = symbol_count;
+        
         push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, &function->as_decl, symbol_count), STB_GLOBAL, STT_FUNC, SHN_UNDEF, 0, 0);
         symbol_count += 1;
     }
@@ -3830,6 +3838,7 @@ void write_elf_object(struct string output_file_path, struct memory_arena *arena
         u8 symbol_type = (decl->flags & DECLARATION_FLAGS_is_thread_local) ? STT_TLS : STT_OBJECT;
         
         decl->symbol_table_index = symbol_count;
+        
         push_elf_object_symbol(arena, scratch, &symbol_names, &symbol_name_offset, elf_object_symbol_name(scratch, decl, symbol_count), STB_GLOBAL, symbol_type, SHN_UNDEF, 0, (u64)get_declaration_size(decl));
         symbol_count += 1;
     }
