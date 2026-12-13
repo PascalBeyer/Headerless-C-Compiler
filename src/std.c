@@ -1889,7 +1889,7 @@ func struct string concatenate_file_paths(struct memory_arena *arena, struct str
 }
 
 func struct string canonicalize_file_path(struct memory_arena *arena, struct string working_directory, struct string path){
-    if(path_is_absolute(path)) return push_zero_terminated_string_copy(arena, path);
+    if(path_is_absolute(path)) return canonicalize_slashes(push_zero_terminated_string_copy(arena, path));
     return canonicalize_slashes(concatenate_file_paths(arena, working_directory, path));
 }
 
