@@ -1024,18 +1024,19 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                 
                 if(rhs->state == EMIT_LOCATION_immediate){
                     if(lhs->state == EMIT_LOCATION_loaded){
-                        emit_reg_extended_op(context, no_prefix(), two_byte_opcode(0xBA), REG_OPCODE, lhs);
+                        emit_reg_extended_op(context, user_prefixes, two_byte_opcode(0xBA), REG_OPCODE, lhs);
                     }else{
                         assert(lhs->state == EMIT_LOCATION_register_relative);
-                        emit_register_relative_extended(context, no_prefix(), two_byte_opcode(0xBA), REG_OPCODE, lhs);
+                        emit_register_relative_extended(context, user_prefixes, two_byte_opcode(0xBA), REG_OPCODE, lhs);
                     }
+                    emit((u8)rhs->value);
                 }else{
                     struct emit_location *loaded = emit_load_gpr(context, rhs);
                     if(lhs->state == EMIT_LOCATION_loaded){
-                        emit_register_register(context, no_prefix(), two_byte_opcode(opcode), /*reg*/loaded, /*regm*/lhs);
+                        emit_register_register(context, user_prefixes, two_byte_opcode(opcode), /*reg*/loaded, /*regm*/lhs);
                     }else{
                         assert(lhs->state == EMIT_LOCATION_register_relative);
-                        emit_register_relative_register(context, no_prefix(), two_byte_opcode(opcode), /*reg*/loaded->loaded_register, /*regm*/lhs);
+                        emit_register_relative_register(context, user_prefixes, two_byte_opcode(opcode), /*reg*/loaded->loaded_register, /*regm*/lhs);
                     }
                     if(loaded != rhs) free_emit_location(context, loaded);
                 }
