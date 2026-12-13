@@ -2904,7 +2904,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
         
         main_file = file;
     }else{
-        main_file = directory_tree_load_file(context, root_file_directory, root_file_name, &globals.invalid_token);
+        main_file = try_to_resolve_include_in_directory_tree(context, root_file_directory, root_file_name, &globals.invalid_token);
     }
     
     if(globals.cli_options.show_includes){
@@ -3273,11 +3273,7 @@ func struct token_array file_tokenize_and_preprocess(struct context *context, st
                             
                             struct token *out_token = push_uninitialized_struct(&context->emit_arena, struct token);
                             out_token->type = token->type;
-                            if(define == /*initial_define*/define_to_expand){
-                                out_token->location_index = (s32)include_record_index;
-                            }else{
-                                out_token->location_index = macro_expansion_record->macro_expansion_index;
-                            }
+                            out_token->location_index = macro_expansion_record->macro_expansion_index;
                             out_token->atom = token->atom;
                             
                             if(define_parsing_stack_size == define_parsing_stack_bottom){

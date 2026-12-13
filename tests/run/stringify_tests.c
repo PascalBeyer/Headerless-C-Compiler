@@ -106,7 +106,7 @@ int main(){
     
     
 #define stringify_b(a) stringify(a b)
-    if(stringify2(woop) != "woop b") return 1;
+    if(stringify_b(woop) != "woop b") return 1;
     
     return 0;
 }
