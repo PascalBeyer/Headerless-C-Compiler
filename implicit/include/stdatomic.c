@@ -177,6 +177,11 @@ __declspec(inline_asm) ullong __atomic_exchange_ullong(atomic_ullong *object, ul
     return desired
 }
 
+__declspec(inline_asm) void *__atomic_exchange_pointer(void **object, void *desired){
+    xchg [object], desired
+    return desired
+}
+
 //_____________________________________________________________________________________________________________________
 // Atomic Compare Exchange Functions
 
@@ -302,7 +307,58 @@ __declspec(inline_asm) _Bool __atomic_compare_exchange_ullong(atomic_ullong *obj
     return al
 }
 
-__declspec(inline_asm) _Bool __atomic_compare_exchange_pointer(_Atomic(void *) *object, void *expected, void *desired){
+__declspec(inline_asm) unsigned __int8 __atomic_compare_exchange_int128(__int128_t *ptr, __int128_t *expected, __int128_t *desired){
+    mov r9, expected
+    mov rdx, [r9 + 8]
+    mov rax, [r9 + 0]
+    
+    mov r8, desired
+    mov rcx, [r8 + 8]
+    mov rbx, [r8 + 0]
+    
+    mov r8, ptr
+    lock cmpxchg16b [r8]
+    
+    setz cl
+    
+    mov [r9 + 8], rdx
+    mov [r9 + 0], rax
+    
+    return cl
+}
+
+__declspec(inline_asm) unsigned __int8 __atomic_compare_exchange_uint128(__uint128_t *ptr, __uint128_t *expected, __uint128_t *desired){
+    mov r9, expected
+    mov rdx, [r9 + 8]
+    mov rax, [r9 + 0]
+    
+    mov r8, desired
+    mov rcx, [r8 + 8]
+    mov rbx, [r8 + 0]
+    
+    mov r8, ptr
+    lock cmpxchg16b [r8]
+    
+    setz cl
+    
+    mov [r9 + 8], rdx
+    mov [r9 + 0], rax
+    
+    return cl
+}
+
+extern inline unsigned __int8 __atomic_compare_exchange_int128_n(__int128_t *ptr, __int128_t *expected, __int128_t desired){
+    __int128_t _desired = desired;
+    return __atomic_compare_exchange_int128(ptr, expected, &_desired);
+}
+
+extern inline unsigned __int8 __atomic_compare_exchange_uint128_n(__uint128_t *ptr, __uint128_t *expected, __uint128_t desired){
+    __uint128_t _desired = desired;
+    return __atomic_compare_exchange_uint128(ptr, expected, &_desired);
+}
+
+
+__declspec(inline_asm) _Bool __atomic_compare_exchange_pointer(void **object, void **expected, void *desired){
     
     mov rax, [expected]
     lock cmpxchg [object], desired

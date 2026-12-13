@@ -248,7 +248,7 @@ typedef struct{
         unsigned int *:           __atomic_fetch_sub_int,           \
         _Atomic unsigned long *:  __atomic_fetch_sub_long,          \
         unsigned long *:          __atomic_fetch_sub_long,          \
-        )((void *)(object), (value))
+)((void *)(object), (value))
 
 #define __sync_fetch_and_and(object, value, ...) _Generic((object), \
         _Atomic char *:           __atomic_fetch_and_char,          \
@@ -316,26 +316,28 @@ typedef struct{
 
 
 #define __sync_compare_and_swap__internal(object, expected, desired) _Generic((object), \
-        _Bool*:    __atomic_compare_exchange_bool,                                   \
-        char *:    __atomic_compare_exchange_char,                                   \
-        short*:   __atomic_compare_exchange_short,                                   \
-        int*:     __atomic_compare_exchange_int,                                     \
-        long*:    __atomic_compare_exchange_long,                                    \
-        unsigned char*:   __atomic_compare_exchange_uchar,                           \
-        unsigned short*:  __atomic_compare_exchange_ushort,                          \
-        unsigned int*:    __atomic_compare_exchange_uint,                            \
-        unsigned long*:   __atomic_compare_exchange_ulong,                           \
-        _Atomic _Bool*:    __atomic_compare_exchange_bool,                                   \
-        _Atomic char *:    __atomic_compare_exchange_char,                                   \
-        _Atomic short*:   __atomic_compare_exchange_short,                                   \
-        _Atomic int*:     __atomic_compare_exchange_int,                                     \
-        _Atomic long*:    __atomic_compare_exchange_long,                                    \
-        _Atomic unsigned char*:   __atomic_compare_exchange_uchar,                           \
-        _Atomic unsigned short*:  __atomic_compare_exchange_ushort,                          \
-        _Atomic unsigned int*:    __atomic_compare_exchange_uint,                            \
-        _Atomic unsigned long*:   __atomic_compare_exchange_ulong,                           \
-        default:        __atomic_compare_exchange_pointer,                           \
-        )((void *)(object), (expected), (desired))
+        _Bool*:                  __atomic_compare_exchange_bool,    \
+        char *:                  __atomic_compare_exchange_char,    \
+        short*:                  __atomic_compare_exchange_short,   \
+        int*:                    __atomic_compare_exchange_int,     \
+        long*:                   __atomic_compare_exchange_long,    \
+        unsigned char*:          __atomic_compare_exchange_uchar,   \
+        unsigned short*:         __atomic_compare_exchange_ushort,  \
+        unsigned int*:           __atomic_compare_exchange_uint,    \
+        unsigned long*:          __atomic_compare_exchange_ulong,   \
+        __int128_t*:             __atomic_compare_exchange_int128,  \
+        __uint128_t*:            __atomic_compare_exchange_uint128, \
+        _Atomic _Bool*:          __atomic_compare_exchange_bool,    \
+        _Atomic char *:          __atomic_compare_exchange_char,    \
+        _Atomic short*:          __atomic_compare_exchange_short,   \
+        _Atomic int*:            __atomic_compare_exchange_int,     \
+        _Atomic long*:           __atomic_compare_exchange_long,    \
+        _Atomic unsigned char*:  __atomic_compare_exchange_uchar,   \
+        _Atomic unsigned short*: __atomic_compare_exchange_ushort,  \
+        _Atomic unsigned int*:   __atomic_compare_exchange_uint,    \
+        _Atomic unsigned long*:  __atomic_compare_exchange_ulong,   \
+        default:                 __atomic_compare_exchange_pointer, \
+)((void **)(object), (void **)(expected), (void *)(desired))
 
 
 #define __sync_val_compare_and_swap(ptr, expected, desired) ({        \
@@ -351,28 +353,43 @@ typedef struct{
             temp == original;                                         \
         })
 
-#define __sync_lock_test_and_set(ptr, value) _Generic((ptr),    \
-        _Bool*:              __atomic_exchange_bool,    \
-        char*:               __atomic_exchange_char,    \
-        short*:              __atomic_exchange_short,   \
-        int*:                __atomic_exchange_int,     \
-        long*:               __atomic_exchange_long,    \
-        long long*:          __atomic_exchange_llong,   \
-        unsigned char*:      __atomic_exchange_uchar,   \
-        unsigned short*:     __atomic_exchange_ushort,  \
-        unsigned int*:       __atomic_exchange_uint,    \
-        unsigned long*:      __atomic_exchange_ulong,   \
-        _Atomic _Bool*:              __atomic_exchange_bool,    \
-        _Atomic char*:               __atomic_exchange_char,    \
-        _Atomic short*:              __atomic_exchange_short,   \
-        _Atomic int*:                __atomic_exchange_int,     \
-        _Atomic long*:               __atomic_exchange_long,    \
-        _Atomic long long*:          __atomic_exchange_llong,   \
-        _Atomic unsigned char*:      __atomic_exchange_uchar,   \
-        _Atomic unsigned short*:     __atomic_exchange_ushort,  \
-        _Atomic unsigned int*:       __atomic_exchange_uint,    \
-        _Atomic unsigned long*:      __atomic_exchange_ulong,   \
-        )((void *)(ptr), (value))
+#define __sync_bool_compare_and_swap_16(ptr, expected, desired) ({     \
+            __typeof__(*(ptr)) temp = (expected);                      \
+            __typeof__(temp) _desired = (desired);                     \
+            __atomic_compare_exchange_int128((ptr), &temp, &_desired); \
+        })
+
+
+#define __sync_val_compare_and_swap_16(ptr, expected, desired) ({      \
+            __typeof__(*(ptr)) temp = (expected);                      \
+            __typeof__(temp) _desired = (desired);                     \
+            __atomic_compare_exchange_int128((ptr), &temp, &_desired); \
+            temp;                                                      \
+        })
+
+
+#define __sync_lock_test_and_set(ptr, value) _Generic((ptr), \
+        _Bool*:                  __atomic_exchange_bool,     \
+        char*:                   __atomic_exchange_char,     \
+        short*:                  __atomic_exchange_short,    \
+        int*:                    __atomic_exchange_int,      \
+        long*:                   __atomic_exchange_long,     \
+        long long*:              __atomic_exchange_llong,    \
+        unsigned char*:          __atomic_exchange_uchar,    \
+        unsigned short*:         __atomic_exchange_ushort,   \
+        unsigned int*:           __atomic_exchange_uint,     \
+        unsigned long*:          __atomic_exchange_ulong,    \
+        _Atomic _Bool*:          __atomic_exchange_bool,     \
+        _Atomic char*:           __atomic_exchange_char,     \
+        _Atomic short*:          __atomic_exchange_short,    \
+        _Atomic int*:            __atomic_exchange_int,      \
+        _Atomic long*:           __atomic_exchange_long,     \
+        _Atomic long long*:      __atomic_exchange_llong,    \
+        _Atomic unsigned char*:  __atomic_exchange_uchar,    \
+        _Atomic unsigned short*: __atomic_exchange_ushort,   \
+        _Atomic unsigned int*:   __atomic_exchange_uint,     \
+        _Atomic unsigned long*:  __atomic_exchange_ulong,    \
+)((void *)(ptr), (value))
 
 #define __sync_lock_release(ptr) __sync_lock_test_and_set((ptr), 0)
 
@@ -398,43 +415,55 @@ typedef struct{
 #define __atomic_fetch_xor __sync_fetch_and_xor
 #define __atomic_fetch_and __sync_fetch_and_and
 
-#define __atomic_exchange_n(ptr, value, order) _Generic((ptr), \
-        char*:               __atomic_exchange_char((char *)(ptr), (char)(value)), \
-        unsigned char*:      __atomic_exchange_uchar((unsigned char *)(ptr), (unsigned char)(value)), \
-        short*:              __atomic_exchange_short((short *)(ptr), (short)(value)), \
-        unsigned short*:     __atomic_exchange_ushort((unsigned short *)(ptr), (unsigned short)(value)), \
-        int*:                __atomic_exchange_int((int *)(ptr), (int)(value)), \
-        unsigned int*:       __atomic_exchange_uint((unsigned int *)(ptr), (unsigned int)(value)), \
-        long long*:          __atomic_exchange_llong((long long *)(ptr), (long long)(value)), \
-        unsigned long long*: __atomic_exchange_ullong((unsigned long long *)(ptr), (unsigned long long)(value)), \
-        _Atomic char*:               __atomic_exchange_char((char *)(ptr), (char)(value)), \
-        _Atomic unsigned char*:      __atomic_exchange_uchar((unsigned char *)(ptr), (unsigned char)(value)), \
-        _Atomic short*:              __atomic_exchange_short((short *)(ptr), (short)(value)), \
-        _Atomic unsigned short*:     __atomic_exchange_ushort((unsigned short *)(ptr), (unsigned short)(value)), \
-        _Atomic int*:                __atomic_exchange_int((int *)(ptr), (int)(value)), \
-        _Atomic unsigned int*:       __atomic_exchange_uint((unsigned int *)(ptr), (unsigned int)(value)), \
-        _Atomic long long*:          __atomic_exchange_llong((long long *)(ptr), (long long)(value)), \
-        _Atomic unsigned long long*: __atomic_exchange_ullong((unsigned long long *)(ptr), (unsigned long long)(value)), \
-        )
+#define __atomic_exchange_n(ptr, value, order) _Generic((ptr),  \
+        _Bool*:                      __atomic_exchange_bool,    \
+        _Atomic _Bool*:              __atomic_exchange_bool,    \
+        char*:                       __atomic_exchange_char,    \
+        unsigned char*:              __atomic_exchange_uchar,   \
+        short*:                      __atomic_exchange_short,   \
+        unsigned short*:             __atomic_exchange_ushort,  \
+        int*:                        __atomic_exchange_int,     \
+        unsigned int*:               __atomic_exchange_uint,    \
+        long*:                       __atomic_exchange_long,    \
+        unsigned long*:              __atomic_exchange_ulong,   \
+        long long*:                  __atomic_exchange_llong,   \
+        unsigned long long*:         __atomic_exchange_ullong,  \
+        _Atomic char*:               __atomic_exchange_char,    \
+        _Atomic unsigned char*:      __atomic_exchange_uchar,   \
+        _Atomic short*:              __atomic_exchange_short,   \
+        _Atomic unsigned short*:     __atomic_exchange_ushort,  \
+        _Atomic int*:                __atomic_exchange_int,     \
+        _Atomic unsigned int*:       __atomic_exchange_uint,    \
+        _Atomic long*:               __atomic_exchange_long,    \
+        _Atomic unsigned long*:      __atomic_exchange_ulong,   \
+        _Atomic long long*:          __atomic_exchange_llong,   \
+        _Atomic unsigned long long*: __atomic_exchange_ullong,  \
+        default:                     __atomic_exchange_pointer, \
+)(ptr, value)
 
 #define __atomic_compare_exchange_n(ptr, expected, desired, weak, success_order, failure_order) _Generic((ptr), \
-        char*:               __atomic_compare_exchange_char((char *)(ptr), (char *)(expected), (char)(desired)), \
-        unsigned char*:      __atomic_compare_exchange_uchar((unsigned char *)(ptr), (unsigned char *)(expected), (unsigned char)(desired)), \
-        short*:              __atomic_compare_exchange_short((short *)(ptr), (short *)(expected), (short)(desired)), \
-        unsigned short*:     __atomic_compare_exchange_ushort((unsigned short *)(ptr), (unsigned short *)(expected), (unsigned short)(desired)), \
-        int*:                __atomic_compare_exchange_int((int *)(ptr), (int *)(expected), (int)(desired)), \
-        unsigned int*:       __atomic_compare_exchange_uint((unsigned int *)(ptr), (unsigned int *)(expected), (unsigned int)(desired)), \
-        long long*:          __atomic_compare_exchange_llong((long long *)(ptr), (long long *)(expected), (long long)(desired)), \
-        unsigned long long*: __atomic_compare_exchange_ullong((unsigned long long *)(ptr), (unsigned long long *)(expected), (unsigned long long)(desired)), \
-        _Atomic char*:               __atomic_compare_exchange_char((char *)(ptr), (char *)(expected), (char)(desired)), \
-        _Atomic unsigned char*:      __atomic_compare_exchange_uchar((unsigned char *)(ptr), (unsigned char *)(expected), (unsigned char)(desired)), \
-        _Atomic short*:              __atomic_compare_exchange_short((short *)(ptr), (short *)(expected), (short)(desired)), \
-        _Atomic unsigned short*:     __atomic_compare_exchange_ushort((unsigned short *)(ptr), (unsigned short *)(expected), (unsigned short)(desired)), \
-        _Atomic int*:                __atomic_compare_exchange_int((int *)(ptr), (int *)(expected), (int)(desired)), \
-        _Atomic unsigned int*:       __atomic_compare_exchange_uint((unsigned int *)(ptr), (unsigned int *)(expected), (unsigned int)(desired)), \
-        _Atomic long long*:          __atomic_compare_exchange_llong((long long *)(ptr), (long long *)(expected), (long long)(desired)), \
-        _Atomic unsigned long long*: __atomic_compare_exchange_ullong((unsigned long long *)(ptr), (unsigned long long *)(expected), (unsigned long long)(desired)), \
-)
+        _Bool*:                      __atomic_compare_exchange_bool,    \
+        _Atomic _Bool*:              __atomic_compare_exchange_bool,    \
+        char*:                       __atomic_compare_exchange_char,    \
+        unsigned char*:              __atomic_compare_exchange_uchar,   \
+        short*:                      __atomic_compare_exchange_short,   \
+        unsigned short*:             __atomic_compare_exchange_ushort,  \
+        int*:                        __atomic_compare_exchange_int,     \
+        unsigned int*:               __atomic_compare_exchange_uint,    \
+        long long*:                  __atomic_compare_exchange_llong,   \
+        unsigned long long*:         __atomic_compare_exchange_ullong,  \
+        __int128_t*:                 __atomic_compare_exchange_int128_n,  \
+        __uint128_t*:                __atomic_compare_exchange_uint128_n, \
+        _Atomic char*:               __atomic_compare_exchange_char,    \
+        _Atomic unsigned char*:      __atomic_compare_exchange_uchar,   \
+        _Atomic short*:              __atomic_compare_exchange_short,   \
+        _Atomic unsigned short*:     __atomic_compare_exchange_ushort,  \
+        _Atomic int*:                __atomic_compare_exchange_int,     \
+        _Atomic unsigned int*:       __atomic_compare_exchange_uint,    \
+        _Atomic long long*:          __atomic_compare_exchange_llong,   \
+        _Atomic unsigned long long*: __atomic_compare_exchange_ullong,  \
+        default:                     __atomic_compare_exchange_pointer, \
+)((ptr), (expected), (desired))
 
 #define __atomic_load(ptr, ret, order) ((void)(*(ret) = *(ptr)))
 #define __atomic_store(ptr, value, order) ((void)(*(ptr) = *(value)))
