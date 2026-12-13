@@ -1860,21 +1860,29 @@ void gnu_parse_inline_asm_block(struct context *context){
                 struct ast_declaration *write_back_declaration = null;
                 
                 if(is_memory || is_output){
+                    
+                    struct ast_type *pointer_type = parser_push_pointer_type(context, expression.resolved_type, expression.defined_type);
+                    
                     if(is_memory){
                         // For memory operands, we only need the address.
                         
-                        expression.ir = push_ir(context, IR_load_address);
-                        expression.resolved_type = parser_push_pointer_type(context, expression.resolved_type, expression.defined_type);
+                        struct ir_load_address *load = push_struct(&context->ir_arena, struct ir_load_address);
+                        load->base.kind = IR_load_address;
+                        load->type = pointer_type;
+                        
+                        expression.ir = &load->base;
+                        expression.resolved_type = pointer_type;
                         expression.defined_type = null;
                     }else{
                         // Store address in a temporary write back allocation.
                         
                         push_ir(context, IR_duplicate);
-                        push_ir(context, IR_load_address);
                         
-                        struct ast_type *pointer = parser_push_pointer_type(context, expression.resolved_type, expression.defined_type);
+                        struct ir_load_address *load = push_struct(&context->ir_arena, struct ir_load_address);
+                        load->base.kind = IR_load_address;
+                        load->type = pointer_type;
                         
-                        struct ast_declaration *decl = push_unnamed_declaration(context, pointer, null, expression.token);
+                        struct ast_declaration *decl = push_unnamed_declaration(context, pointer_type, null, expression.token);
                         
                         struct ir_identifier *temp = push_uninitialized_struct(&context->ir_arena, struct ir_identifier);
                         temp->base.kind = IR_identifier;

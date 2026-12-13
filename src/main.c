@@ -2565,12 +2565,12 @@ func void evaluate_static_initializer__internal(struct context *context, struct 
             }break;
             
             case IR_load_address:{
-                ir_offset += sizeof(struct ir);
+                ir_offset += sizeof(struct ir_load_address);
                 
                 ir_stack[ir_stack_at-1].is_address = 1;
             }break;
             case IR_load_address_lhs:{
-                ir_offset += sizeof(struct ir);
+                ir_offset += sizeof(struct ir_load_address);
                 
                 ir_stack[ir_stack_at-2].is_address = 1;
             }break;

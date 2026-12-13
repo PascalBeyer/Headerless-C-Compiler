@@ -498,7 +498,7 @@ func void push_cast(struct context *context, enum ast_kind lhs_or_rhs, struct as
             
             should_skip_cast = 1;
         }else if(cast_to->kind == AST_pointer_type){
-            // just properage the type.
+            // just propagate the type.
             struct ir_pointer_literal *lit = (struct ir_pointer_literal *)cast_what->ir;
             lit->type = cast_to;
             should_skip_cast = 1;
@@ -1634,7 +1634,10 @@ func void maybe_load_address_for_array_or_function(struct context *context, enum
             struct ir_pointer_literal *lit = (struct ir_pointer_literal *)ir;
             lit->type = pointer_type;
         }else{
-            ir = push_ir(context, rhs_or_lhs);
+            struct ir_load_address *load = push_struct(&context->ir_arena, struct ir_load_address);
+            load->base.kind = rhs_or_lhs;
+            load->type = pointer_type;
+            ir = &load->base;
         }
         
         operand->ir = ir;
@@ -1642,10 +1645,14 @@ func void maybe_load_address_for_array_or_function(struct context *context, enum
         operand->defined_type = null;
     }else if(operand->resolved_type->kind == AST_function_type){
         
-        struct ast_type *pointer = parser_push_pointer_type(context, operand->resolved_type, null);
+        struct ast_type *pointer_type = parser_push_pointer_type(context, operand->resolved_type, null);
         
-        operand->ir = push_ir(context, rhs_or_lhs);
-        operand->resolved_type = pointer;
+        struct ir_load_address *load = push_struct(&context->ir_arena, struct ir_load_address);
+        load->base.kind = rhs_or_lhs;
+        load->type = pointer_type;
+        
+        operand->ir = &load->base;
+        operand->resolved_type = pointer_type;
         operand->defined_type  = null;
     }
 }
@@ -3625,7 +3632,9 @@ static void parse_call_to_printlike_function_arguments(struct context *context, 
         format_string_literal->base.kind = IR_string_literal;
         format_string_literal->string_kind = STRING_KIND_utf8;
         
-        push_ir(context, IR_load_address);
+        struct ir_load_address *load_address_string_literal = push_struct(&context->ir_arena, struct ir_load_address);
+        load_address_string_literal->base.kind = IR_load_address;
+        load_address_string_literal->type = &globals.typedef_s8_pointer.base;
         
         push_ir(context, IR_swap_lhs_rhs);
         
@@ -5600,17 +5609,21 @@ case NUMBER_KIND_##type:{ \
                     struct ast_type *new_base_type = base_type_for_member_string(vector, member_string);
                     
                     if(new_base_type){
-                        struct ast_vector_type *new_vector_type = push_struct(context->arena, struct ast_vector_type);
-                        new_vector_type->base = vector->base;
-                        new_vector_type->base_type = new_base_type;
-                        
-                        struct ir_deref *deref = push_uninitialized_struct(&context->ir_arena, struct ir_deref);
-                        deref->base.kind = IR_deref;
-                        deref->type = &new_vector_type->base;
-                        
-                        operand.ir = &deref->base;
-                        operand.resolved_type = &new_vector_type->base;
-                        operand.defined_type = null;
+                        if(new_base_type != vector->base_type){
+                            struct ast_vector_type *new_vector_type = push_struct(context->arena, struct ast_vector_type);
+                            new_vector_type->base = vector->base;
+                            new_vector_type->base_type = new_base_type;
+                            
+                            struct ir_typed_cast *cast = push_uninitialized_struct(&context->ir_arena, struct ir_typed_cast);
+                            cast->base.kind = IR_cast_vector;
+                            cast->type = &new_vector_type->base;
+                            operand.resolved_type = &new_vector_type->base;
+                            operand.defined_type = null;
+                        }else{
+                            operand.ir = push_ir(context, IR_deref);
+                            operand.resolved_type = &vector->base;
+                            operand.defined_type = pointer->pointer_to_defined_type;
+                        }
                     }else{
                         report_error(context, test, "Member string is invalid for vector. Valid members look something like 'm128_i16', 'm256d_f64' or 'm128i_u32'. (m<size><type>_<new-type>).");
                     }
@@ -5661,8 +5674,7 @@ case NUMBER_KIND_##type:{ \
                     // 
                     // Convert '(*function_pointer)()' to 'function_pointer()'.
                     // 
-                    struct ir_deref *deref = (struct ir_deref *)operand.ir;
-                    pop_from_ir_arena(context, deref);
+                    pop_from_ir_arena(context, operand.ir);
                 }
                 
                 if(function_type->flags & FUNCTION_TYPE_FLAGS_needs_custom_argument_parsing){
@@ -6249,11 +6261,7 @@ case NUMBER_KIND_##type:{ \
                         report_warning(context, WARNING_extension_used, stack_entry->token, "Dereferencing a void-pointer is a GNU-extension.");
                     }
                     
-                    struct ir_deref *deref = push_uninitialized_struct(&context->ir_arena, struct ir_deref);
-                    deref->base.kind = IR_deref;
-                    deref->type = pointer->pointer_to;
-                    
-                    operand.ir = &deref->base;
+                    operand.ir = push_ir(context, IR_deref);
                     operand.resolved_type = pointer->pointer_to;
                     operand.defined_type = pointer->pointer_to_defined_type;
                 }
@@ -6268,20 +6276,23 @@ case NUMBER_KIND_##type:{ \
                     return operand;
                 }
                 
+                struct ast_type *pointer_type = parser_push_pointer_type(context, operand.resolved_type, operand.defined_type);
+                
                 if(operand.ir->kind == IR_pointer_literal_deref){
                     operand.ir->kind = IR_pointer_literal;
                     
-                    struct ast_type *ptr = parser_push_pointer_type(context, operand.resolved_type, operand.defined_type);
-                    operand.resolved_type = ptr;
-                    operand.defined_type = null;
-                    
                     struct ir_pointer_literal *lit = (struct ir_pointer_literal *)operand.ir;
-                    lit->type = ptr;
+                    lit->type = pointer_type;
                 }else{
-                    operand.ir = push_ir(context, IR_load_address); // Sets in op->operand in the next iteration.
-                    operand.resolved_type = parser_push_pointer_type(context, operand.resolved_type, operand.defined_type);
-                    operand.defined_type = null;
+                    struct ir_load_address *load = push_struct(&context->ir_arena, struct ir_load_address);
+                    load->base.kind = IR_load_address;
+                    load->type = pointer_type;
+                    
+                    operand.ir = &load->base;
                 }
+                operand.resolved_type = pointer_type;
+                operand.defined_type = null;
+                
                 
                 context->in_lhs_expression = false;
             }break;
@@ -10186,7 +10197,9 @@ func void push_ir_for_cleanup_calls(struct context *context, struct ast_scope *e
             ident->base.kind = IR_identifier;
             ident->decl = declaration;
             
-            push_ir(context, IR_load_address);
+            struct ir_load_address *load = push_uninitialized_struct(&context->ir_arena, struct ir_load_address);
+            load->base.kind = IR_load_address;
+            load->type = parser_push_pointer_type(context, declaration->type, declaration->defined_type);
             
             struct ir_function_call *call = push_uninitialized_struct(&context->ir_arena, struct ir_function_call);
             call->base.kind = IR_function_call;

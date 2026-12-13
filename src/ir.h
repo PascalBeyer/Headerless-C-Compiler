@@ -259,12 +259,12 @@ struct ir_compound_literal{ // @WARNING: This has to match identifier.
     smm trailing_array_size;
 };
 
-struct ir_deref{
+struct ir_typed_cast{
     struct ir base;
     struct ast_type *type;
 };
 
-struct ir_typed_cast{
+struct ir_load_address{
     struct ir base;
     struct ast_type *type;
 };

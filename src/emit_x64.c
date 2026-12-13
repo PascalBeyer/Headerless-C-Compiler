@@ -2854,7 +2854,7 @@ func struct emit_location *emit_intrinsic(struct context *context, struct ast_fu
     }else if(string_match(identifier, string("__builtin_va_arg"))){
         struct ir *next_ir = &(call + 1)->base;
         
-        if((u8 *)next_ir >= context->current_function->end_in_ir_arena || next_ir->kind != IR_deref){
+        if((u8 *)next_ir >= context->current_function->end_in_ir_arena || next_ir->kind != IR_cast_to_pointer){
             report_error(context, null, "Error: Intrinsic %.*s used in function %.*s but the calling convention of the function is not System-V (the calling convention on linux). This is currently not supported.",
                     identifier.size, identifier.data, context->current_function->identifier->size, context->current_function->identifier->data);
             globals.an_error_has_occurred = true;
@@ -2868,8 +2868,9 @@ func struct emit_location *emit_intrinsic(struct context *context, struct ast_fu
             return emit_location_immediate(context, &globals.typedef_u64, 0);
         }
         
-        struct ir_deref *deref = (struct ir_deref *)next_ir;
-        struct ast_type *type = deref->type;
+        struct ir_typed_cast *cast_to_pointer = (struct ir_typed_cast *)next_ir;
+        struct ast_pointer_type *pointer_type = (struct ast_pointer_type *)cast_to_pointer->type;
+        struct ast_type *type = pointer_type->pointer_to;
         if(type->kind == AST_float_type && type->size == 4){
             report_error(context, null, "Error: Intrinsic %.*s, used in function %.*s has return type float. This is not valid for this __builtin_va_arg.", identifier.size, identifier.data, context->current_function->identifier->size, context->current_function->identifier->data);
             globals.an_error_has_occurred = true;
@@ -5412,7 +5413,8 @@ void emit_code_for_function__internal(struct context *context, struct ast_functi
             
             case IR_load_address:
             case IR_load_address_lhs:{
-                ir_arena_at += sizeof(struct ir);
+                struct ir_load_address *load = (struct ir_load_address *)ir;
+                ir_arena_at += sizeof(*load);
                 
                 smm location = emit_location_stack_at - 1 - (ir_kind == IR_load_address_lhs);
                 
@@ -5430,15 +5432,18 @@ void emit_code_for_function__internal(struct context *context, struct ast_functi
                 struct emit_location *loaded = emit_load_address(context, loc, allocate_register(context, REGISTER_KIND_gpr));
                 free_emit_location(context, loc);
                 
+                loaded->type = load->type;
+                
                 emit_location_stack[location] = loaded;
             }break;
             
             case IR_deref:{
-                struct ir_deref *op = (struct ir_deref *)ir;
-                ir_arena_at += sizeof(*op);
-                
+                ir_arena_at += sizeof(struct ir);
                 struct emit_location *loc = emit_location_stack[emit_location_stack_at-1];
-                emit_location_stack[emit_location_stack_at-1] = emit_location_register_relative(context, op->type, loc, null, 0);
+                assert(loc->type->kind == AST_pointer_type);
+                struct ast_pointer_type *pointer = (struct ast_pointer_type *)loc->type;
+                
+                emit_location_stack[emit_location_stack_at-1] = emit_location_register_relative(context, pointer->pointer_to, loc, null, 0);
             }break;
             
             case IR_bitwise_not:{
