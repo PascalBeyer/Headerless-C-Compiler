@@ -11,8 +11,20 @@ enum legacy_prefixes{
     ASM_PREFIX_66 = 0x20, // operand size override
     ASM_PREFIX_67 = 0x40, // address size override
     
-    ASM_PREFIX_lock                 = ASM_PREFIX_F0,
+    ASM_PREFIX_26 = 0x80,  // ES segment override
+    ASM_PREFIX_2E = 0x100, // CS segment override
+    ASM_PREFIX_36 = 0x200, // SS segment override
+    ASM_PREFIX_3E = 0x400, // DS segment override
+    
+    ASM_PREFIX_es = ASM_PREFIX_26,
+    ASM_PREFIX_cs = ASM_PREFIX_2E,
+    ASM_PREFIX_ss = ASM_PREFIX_36,
+    ASM_PREFIX_ds = ASM_PREFIX_3E,
+    
+    ASM_PREFIX_fs                   = ASM_PREFIX_64,
     ASM_PREFIX_gs                   = ASM_PREFIX_65,
+    
+    ASM_PREFIX_lock                 = ASM_PREFIX_F0,
     ASM_PREFIX_repe                 = ASM_PREFIX_F3,
     ASM_PREFIX_repne                = ASM_PREFIX_F2,
     

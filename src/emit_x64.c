@@ -598,13 +598,19 @@ func void emit_prefixes_and_opcode(struct context *context, struct prefixes _pre
         
     }else{
         if(size == 2) prefixes |= ASM_PREFIX_66;
-        if(prefixes & ASM_PREFIX_F0) emit(0xf0);
-        if(prefixes & ASM_PREFIX_F2) emit(0xf2);
-        if(prefixes & ASM_PREFIX_F3) emit(0xf3);
-        if(prefixes & ASM_PREFIX_64) emit(0x64);
-        if(prefixes & ASM_PREFIX_65) emit(0x65);
-        if(prefixes & ASM_PREFIX_66) emit(0x66);
-        if(prefixes & ASM_PREFIX_67) emit(0x67);
+        if(prefixes){
+            if(prefixes & ASM_PREFIX_F0) emit(0xf0);
+            if(prefixes & ASM_PREFIX_F2) emit(0xf2);
+            if(prefixes & ASM_PREFIX_F3) emit(0xf3);
+            if(prefixes & ASM_PREFIX_64) emit(0x64);
+            if(prefixes & ASM_PREFIX_65) emit(0x65);
+            if(prefixes & ASM_PREFIX_66) emit(0x66);
+            if(prefixes & ASM_PREFIX_67) emit(0x67);
+            if(prefixes & ASM_PREFIX_26) emit(0x26);
+            if(prefixes & ASM_PREFIX_2E) emit(0x2E);
+            if(prefixes & ASM_PREFIX_36) emit(0x36);
+            if(prefixes & ASM_PREFIX_3E) emit(0x3E);
+        }
         
         u8 rex = 0;
         if(size == 8) rex |= REXW;
