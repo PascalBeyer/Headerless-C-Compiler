@@ -5,7 +5,7 @@
 
 #pragma once
 
-typedef int wchar_t;
+typedef __WCHAR_TYPE__ wchar_t;
 
 typedef __int64 ptrdiff_t;
 typedef unsigned __int64 size_t;
@@ -21,4 +21,3 @@ typedef union{
     long double max_align_long_double;
     __float128  max_align_float128;
 } max_align_t;
-

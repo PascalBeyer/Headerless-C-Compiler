@@ -3,9 +3,22 @@
 
 // Common Predefined Macros
 
+#ifdef __FSHORT_WCHAR__
+#define __WCHAR_TYPE__ unsigned short
+#define __WCHAR_MAX__ 0xffff
+#define __WCHAR_MIN__ 0
+#define __WCHAR_WIDTH__ 16
+#define __SIZEOF_WCHAR_T__ 2
+#else
+#define __WCHAR_TYPE__ int
+#define __WCHAR_MAX__ 0x7fffffff
+#define __WCHAR_MIN__ (-__WCHAR_MAX__ - 1)
+#define __WCHAR_WIDTH__ 32
+#define __SIZEOF_WCHAR_T__ 4
+#endif
+
 #define __SIZE_TYPE__ long unsigned int
 #define __PTRDIFF_TYPE__ long int
-#define __WCHAR_TYPE__ int
 #define __WINT_TYPE__ unsigned int
 #define __INTMAX_TYPE__ long int
 #define __UINTMAX_TYPE__ long unsigned int
@@ -60,7 +73,6 @@ typedef struct{
 #define __CHAR_BIT__ 8
 
 #define __SCHAR_MAX__ 0x7f
-#define __WCHAR_MAX__ 0x7fffffff
 
 #define __SHRT_MAX__ 0x7fff
 #define __INT_MAX__ 0x7fffffff
@@ -110,7 +122,6 @@ typedef struct{
 #define __UINTPTR_MAX__ 0xffffffffffffffffUL
 #define __INTPTR_MAX__ 0x7fffffffffffffffL
 
-#define __WCHAR_MIN__ (-__WCHAR_MAX__ - 1)
 #define __WINT_MIN__ 0U
 #define __SIG_ATOMIC_MIN__ (-__SIG_ATOMIC_MAX__ - 1)
 
@@ -122,7 +133,6 @@ typedef struct{
 #define __PTRDIFF_WIDTH__ 64
 #define __SIG_ATOMIC_WIDTH__ 32
 #define __SIZE_WIDTH__ 64
-#define __WCHAR_WIDTH__ 32
 #define __WINT_WIDTH__ 32
 
 #define __INT_LEAST8_WIDTH__ 8
@@ -153,7 +163,6 @@ typedef struct{
 #define __SIZEOF_FLOAT128__ 16
 
 #define __SIZEOF_SIZE_T__ 8
-#define __SIZEOF_WCHAR_T__ 4
 #define __SIZEOF_WINT_T__ 4
 #define __SIZEOF_PTRDIFF_T__ 8
 
@@ -169,7 +178,6 @@ typedef struct{
 
 #define __FLT64_MIN__ 2.22507385850720138309023271733240406e-308
 #define __FLT64_MAX__ 1.79769313486231570814527423731704357e+308
-
 
 // builtins
 
