@@ -378,6 +378,7 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                 // [MEMONIC_vmovupd] = ASM_PREFIX_VEX | ASM_PREFIX_SSE_packed_double,
                 
                 [MEMONIC_lzcnt] = ASM_PREFIX_F3,
+                [MEMONIC_tzcnt] = ASM_PREFIX_F3,
                 
                 [MEMONIC_cvtdq2ps] = ASM_PREFIX_none, [MEMONIC_cvtps2dq] = ASM_PREFIX_66, [MEMONIC_cvttps2dq] = ASM_PREFIX_F3,
                 [MEMONIC_cvtdq2pd] = ASM_PREFIX_F3,   [MEMONIC_cvtpd2dq] = ASM_PREFIX_F2, [MEMONIC_cvttpd2dq] = ASM_PREFIX_66,
@@ -419,9 +420,21 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                 [MEMONIC_movsb] = 0xA4,
                 [MEMONIC_movsw] = 0xA5,
                 [MEMONIC_movsq] = 0xA5,
+                [MEMONIC_cmpsb] = 0xA6,
+                [MEMONIC_cmpsw] = 0xA7,
+                [MEMONIC_cmpsl] = 0xA7,
+                [MEMONIC_cmpsq] = 0xA7,
                 [MEMONIC_stosb] = 0xAA,
                 [MEMONIC_stosw] = 0xAB,
                 [MEMONIC_stosq] = 0xAB,
+                [MEMONIC_lodsb] = 0xAC,
+                [MEMONIC_lodsw] = 0xAD,
+                [MEMONIC_lodsl] = 0xAD,
+                [MEMONIC_lodsq] = 0xAD,
+                [MEMONIC_scasb] = 0xAE,
+                [MEMONIC_scasw] = 0xAF,
+                [MEMONIC_scasl] = 0xAF,
+                [MEMONIC_scasq] = 0xAF,
                 
                 [MEMONIC_bt]  = 0xA3,
                 [MEMONIC_bts] = 0xAB,
@@ -431,6 +444,7 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                 [MEMONIC_bsf] = 0xbc,
                 [MEMONIC_bsr] = 0xbd,
                 [MEMONIC_lzcnt] = 0xbd,
+                [MEMONIC_tzcnt] = 0xbc,
                 
                 [MEMONIC_unpcklps] = 0x14, [MEMONIC_unpcklpd] = 0x14,
                 [MEMONIC_unpckhps] = 0x15, [MEMONIC_unpckhpd] = 0x15,
@@ -584,6 +598,7 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                 
                 // These are acutually the /reg-extension
                 [MEMONIC_neg] = 3,
+                [MEMONIC_not] = 2,
                 [MEMONIC_mul] = 4,
                 [MEMONIC_imul] = 5,
                 [MEMONIC_div] = 6,
@@ -618,7 +633,7 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                         emit_register_register(context, no_prefix(), one_byte_opcode(x64_opcode), lhs, rhs);
                     }else{
                         enum x64_OPCODE x64_opcode = (lhs->type->size == 1) ? MOVE_REG8_REGM8 : MOVE_REG_REGM;
-                        emit_register_relative_register(context, no_prefix(), one_byte_opcode(x64_opcode), lhs->loaded_register, rhs);
+                        emit_register_relative_register(context, user_prefixes, one_byte_opcode(x64_opcode), lhs->loaded_register, rhs);
                     }
                 }else{
                     assert(lhs->state == EMIT_LOCATION_register_relative);
@@ -642,7 +657,7 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                 if(rhs->state == EMIT_LOCATION_loaded){
                     emit_register_register(context, no_prefix(), opcode, loaded, rhs);
                 }else{
-                    emit_register_relative_register(context, no_prefix(), opcode, loaded->loaded_register, rhs);
+                    emit_register_relative_register(context, user_prefixes, opcode, loaded->loaded_register, rhs);
                 }
                 
                 // @note: I don't know what is going on man.
@@ -690,6 +705,31 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                     if(loaded != rhs) free_emit_location(context, loaded);
                 }else{
                     emit_binary_op__internal(context, user_prefixes, lhs, rhs, lhs->type->size, false, REG_OPCODE, OP_REG8_REGM8, OP_REG_REGM);
+                }
+            }break;
+            
+            case MEMONIC_test:{
+                if(lhs->state == EMIT_LOCATION_register_relative){
+                    if(rhs->state == EMIT_LOCATION_immediate){
+                        u8 op = (lhs->type->size == 1) ? 0xf6 : 0xf7;
+                        emit_register_relative_extended(context, user_prefixes, one_byte_opcode(op), 0, lhs);
+                        emit_bytes(context, lhs->type->size == 1 ? 1 : 4, rhs->value);
+                    }else{
+                        struct emit_location *loaded = emit_load_gpr(context, rhs);
+                        emit_register_relative_register(context, user_prefixes, one_byte_opcode(lhs->type->size == 1 ? 0x84 : 0x85), loaded->loaded_register, lhs);
+                        if(loaded != rhs) free_emit_location(context, loaded);
+                    }
+                }else{
+                    assert(lhs->state == EMIT_LOCATION_loaded);
+                    if(rhs->state == EMIT_LOCATION_immediate){
+                        u8 op = (lhs->type->size == 1) ? 0xf6 : 0xf7;
+                        emit_register_op__internal(context, user_prefixes, one_byte_opcode(op), 0, lhs->loaded_register, lhs->type->size);
+                        emit_bytes(context, lhs->type->size == 1 ? 1 : 4, rhs->value);
+                    }else{
+                        struct emit_location *loaded = emit_load_gpr(context, rhs);
+                        emit_register_register(context, user_prefixes, one_byte_opcode(lhs->type->size == 1 ? 0x84 : 0x85), lhs, loaded);
+                        if(loaded != rhs) free_emit_location(context, loaded);
+                    }
                 }
             }break;
             
@@ -756,6 +796,57 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
             case MEMONIC_int1:  { emit(0xf1); } break;
             case MEMONIC_ud2:  { emit(0x0f); emit(0x0b); } break;
             case MEMONIC_ret:   { emit(0xc3); } break;
+            case MEMONIC_pushf:  { emit(LEGACY_OPERAND_SIZE_OVERRIDE_PREFIX); emit(0x9c); } break;
+            case MEMONIC_pushfq: { emit(0x9c); } break;
+            case MEMONIC_popf:   { emit(LEGACY_OPERAND_SIZE_OVERRIDE_PREFIX); emit(0x9d); } break;
+            case MEMONIC_popfq:  { emit(0x9d); } break;
+            case MEMONIC_cli:    { emit(0xfa); } break;
+            case MEMONIC_sti:    { emit(0xfb); } break;
+            case MEMONIC_hlt:    { emit(0xf4); } break;
+            case MEMONIC_wbinvd: { emit(TWO_BYTE_INSTRUCTION_PREFIX); emit(0x09); } break;
+            case MEMONIC_swapgs: { emit(TWO_BYTE_INSTRUCTION_PREFIX); emit(0x01); emit(0xf8); } break;
+            case MEMONIC_verw:{
+                if(operand->state == EMIT_LOCATION_register_relative){
+                    emit_register_relative_extended(context, user_prefixes, two_byte_opcode(0x00), 5, operand);
+                }else{
+                    emit_reg_extended_op(context, user_prefixes, two_byte_opcode(0x00), 5, operand);
+                }
+            }break;
+            
+            case MEMONIC_push:{
+                if(operand->state == EMIT_LOCATION_loaded){
+                    if(operand->type->size == 2) emit(LEGACY_OPERAND_SIZE_OVERRIDE_PREFIX);
+                    u8 rex = register_is_extended(operand->loaded_register) ? REXB : 0;
+                    if(rex) emit(rex);
+                    emit(0x50 + (operand->loaded_register & 7));
+                }else if(operand->state == EMIT_LOCATION_immediate){
+                    if(operand->type->size == 2){
+                        emit(LEGACY_OPERAND_SIZE_OVERRIDE_PREFIX);
+                        emit(0x68); emit_u16(operand->value);
+                    }else if(operand->value >= s8_min && operand->value <= s8_max){
+                        emit(0x6a); emit(operand->value);
+                    }else{
+                        emit(0x68); emit_u32(operand->value);
+                    }
+                }else{
+                    assert(operand->state == EMIT_LOCATION_register_relative);
+                    if(operand->type->size == 2) emit(LEGACY_OPERAND_SIZE_OVERRIDE_PREFIX);
+                    emit_register_relative_extended(context, no_prefix(), one_byte_opcode(0xff), 6, operand);
+                }
+            }break;
+            
+            case MEMONIC_pop:{
+                if(operand->state == EMIT_LOCATION_loaded){
+                    if(operand->type->size == 2) emit(LEGACY_OPERAND_SIZE_OVERRIDE_PREFIX);
+                    u8 rex = register_is_extended(operand->loaded_register) ? REXB : 0;
+                    if(rex) emit(rex);
+                    emit(0x58 + (operand->loaded_register & 7));
+                }else{
+                    assert(operand->state == EMIT_LOCATION_register_relative);
+                    if(operand->type->size == 2) emit(LEGACY_OPERAND_SIZE_OVERRIDE_PREFIX);
+                    emit_register_relative_extended(context, no_prefix(), one_byte_opcode(0x8f), 0, operand);
+                }
+            }break;
             case MEMONIC_pause: { emit(0xf3); emit(0x90); } break;
             
             case MEMONIC_lfence: { emit(0x0f); emit(0xae); emit(0xe8); } break;
@@ -764,7 +855,191 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
             
             case MEMONIC_clflush:{
                 assert(operand->state == EMIT_LOCATION_register_relative);
-                emit_register_relative_extended(context, no_prefix(), two_byte_opcode(0xae), 7, operand);
+                emit_register_relative_extended(context, user_prefixes, two_byte_opcode(0xae), 7, operand);
+            }break;
+            
+            case MEMONIC_prefetchnta: case MEMONIC_prefetcht0:
+            case MEMONIC_prefetcht1:  case MEMONIC_prefetcht2:{
+                assert(operand->state == EMIT_LOCATION_register_relative);
+                u8 extension = (u8)(inst->memonic - MEMONIC_prefetchnta);
+                emit_register_relative_extended(context, user_prefixes, two_byte_opcode(0x18), extension, operand);
+            }break;
+            
+            case MEMONIC_prefetchw:{
+                assert(operand->state == EMIT_LOCATION_register_relative);
+                emit_register_relative_extended(context, user_prefixes, two_byte_opcode(0x0d), 1, operand);
+            }break;
+            
+            case MEMONIC_rdrand: case MEMONIC_rdseed:{
+                // '0F C7 /6' (rdrand) and '0F C7 /7' (rdseed) with a 16/32/64-bit register.
+                u8 extension = (inst->memonic == MEMONIC_rdrand) ? 6 : 7;
+                struct emit_location *loaded = emit_load_without_freeing_gpr(context, operand);
+                emit_reg_extended_op(context, user_prefixes, two_byte_opcode(0xc7), extension, loaded);
+                if(loaded != operand) emit_store(context, operand, loaded);
+            }break;
+            
+            
+            case MEMONIC_fnclex:  { emit(0xdb); emit(0xe2); }break;
+            case MEMONIC_emms:    { emit(TWO_BYTE_INSTRUCTION_PREFIX); emit(0x77); }break;
+            case MEMONIC_fld1:    { emit(0xd9); emit(0xe8); }break;
+            case MEMONIC_fldz:    { emit(0xd9); emit(0xee); }break;
+            case MEMONIC_fldpi:   { emit(0xd9); emit(0xeb); }break;
+            case MEMONIC_faddp:   { emit(0xde); emit(0xc1); }break;
+            case MEMONIC_fmulp:   { emit(0xde); emit(0xc9); }break;
+            case MEMONIC_fsubp:   { emit(0xde); emit(0xe1); }break;
+            case MEMONIC_fsubrp:  { emit(0xde); emit(0xe9); }break;
+            case MEMONIC_fdivp:   { emit(0xde); emit(0xf1); }break;
+            case MEMONIC_fdivrp:  { emit(0xde); emit(0xf9); }break;
+            case MEMONIC_fcompp:  { emit(0xde); emit(0xd9); }break;
+            
+            case MEMONIC_xsetbv:{
+                asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_A, 8);
+                asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_C, 8);
+                asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_D, 8);
+                emit(TWO_BYTE_INSTRUCTION_PREFIX); emit(0x01); emit(0xd1);
+            }break;
+            
+            case MEMONIC_monitor: case MEMONIC_monitorx:
+            case MEMONIC_mwait:   case MEMONIC_mwaitx:{
+                asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_A, 8);
+                asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_C, 8);
+                if(inst->memonic == MEMONIC_monitor || inst->memonic == MEMONIC_mwaitx){
+                    asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_D, 8);
+                }
+                if(inst->memonic == MEMONIC_mwaitx){
+                    asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_B, 8);
+                }
+                
+                static u8 second_byte[] = {
+                    [MEMONIC_monitor]  = 0xc8,
+                    [MEMONIC_mwait]    = 0xc9,
+                    [MEMONIC_monitorx] = 0xfa,
+                    [MEMONIC_mwaitx]   = 0xfb,
+                };
+                emit(TWO_BYTE_INSTRUCTION_PREFIX); emit(0x01); emit(second_byte[inst->memonic]);
+            }break;
+            
+            case MEMONIC_lsl:
+            case MEMONIC_lar:{
+                struct emit_location *loaded = emit_load_without_freeing_gpr(context, lhs);
+                
+                // The operand size of 'lsl'/'lar' is the size of the destination.
+                struct ast_type *saved_type = rhs->type;
+                rhs->type = (loaded->type->size == 8) ? &globals.typedef_u64 : &globals.typedef_u32;
+                
+                // '0F 03 /r' is 'lsl', '0F 02 /r' is 'lar'.
+                u8 second_byte = (inst->memonic == MEMONIC_lsl) ? 0x03 : 0x02;
+                
+                if(rhs->state == EMIT_LOCATION_loaded){
+                    emit_register_register(context, user_prefixes, two_byte_opcode(second_byte), loaded, rhs);
+                }else{
+                    assert(rhs->state == EMIT_LOCATION_register_relative);
+                    emit_register_relative_register(context, user_prefixes, two_byte_opcode(second_byte), loaded->loaded_register, rhs);
+                }
+                
+                rhs->type = saved_type;
+                
+                if(loaded != lhs) emit_store(context, lhs, loaded);
+            }break;
+            
+            case MEMONIC_rdmsr: case MEMONIC_wrmsr: case MEMONIC_rdpmc:{
+                asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_A, 8);
+                asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_C, 8);
+                asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_D, 8);
+                
+                // @note: the opcodes are not in enum order:
+                //           wrmsr = 0F 30, rdmsr = 0F 32, rdpmc = 0F 33.
+                u8 second_byte = 0;
+                if(inst->memonic == MEMONIC_wrmsr)      second_byte = 0x30;
+                else if(inst->memonic == MEMONIC_rdmsr) second_byte = 0x32;
+                else                                    second_byte = 0x33; // rdpmc
+                
+                emit(TWO_BYTE_INSTRUCTION_PREFIX);
+                emit(second_byte);
+            }break;
+            
+            case MEMONIC_sldt: case MEMONIC_str: case MEMONIC_lldt: case MEMONIC_ltr:{
+                // '0F 00 /r': the ModRM.reg field selects the operation.
+                u8 extension = (u8)((inst->memonic == MEMONIC_str) ? 1 : (inst->memonic == MEMONIC_lldt) ? 2 : (inst->memonic == MEMONIC_ltr) ? 3 : 0);
+                struct opcode opcode = two_byte_opcode(0x00);
+                
+                if(operand->state == EMIT_LOCATION_register_relative){
+                    emit_register_relative_extended(context, user_prefixes, opcode, extension, operand);
+                }else{
+                    emit_reg_extended_op(context, user_prefixes, opcode, extension, operand);
+                }
+            }break;
+            
+            case MEMONIC_sgdt: case MEMONIC_sidt: case MEMONIC_lgdt: case MEMONIC_lidt:{
+                // '0F 01 /r' with a memory operand.
+                u8 extension = (u8)((inst->memonic == MEMONIC_sidt) ? 1 : (inst->memonic == MEMONIC_lgdt) ? 2 : (inst->memonic == MEMONIC_lidt) ? 3 : 0);
+                assert(operand->state == EMIT_LOCATION_register_relative);
+                emit_register_relative_extended(context, user_prefixes, two_byte_opcode(0x01), extension, operand);
+            }break;
+            
+            case MEMONIC_invlpg:{
+                assert(operand->state == EMIT_LOCATION_register_relative);
+                emit_register_relative_extended(context, user_prefixes, two_byte_opcode(0x01), 7, operand);
+            }break;
+            
+            case MEMONIC_invpcid:{
+                // 'invpcid r64, m128' -> '66 0F 38 82 /r'.
+                struct emit_location *type = emit_load_without_freeing_gpr(context, lhs);
+                assert(rhs->state == EMIT_LOCATION_register_relative);
+                emit_register_relative_register(context, create_prefixes(ASM_PREFIX_66), three_byte_opcode(0x38, 0x82), type->loaded_register, rhs);
+                if(type != lhs) free_emit_location(context, type);
+            }break;
+            
+            case MEMONIC_rdfsbase: case MEMONIC_rdgsbase:
+            case MEMONIC_wrfsbase: case MEMONIC_wrgsbase:{
+                // 'F3 0F AE /0../3': rd/wr fs/gs base.
+                u8 extension = (u8)(inst->memonic - MEMONIC_rdfsbase);
+                b32 is_read = (inst->memonic == MEMONIC_rdfsbase || inst->memonic == MEMONIC_rdgsbase);
+                
+                struct emit_location *loaded = emit_load_without_freeing_gpr(context, operand);
+                emit_reg_extended_op(context, create_prefixes(ASM_PREFIX_F3), two_byte_opcode(0xae), extension, loaded);
+                if(is_read && loaded != operand) emit_store(context, operand, loaded);
+            }break;
+            
+            case MEMONIC_vmcall:  { emit(TWO_BYTE_INSTRUCTION_PREFIX); emit(0x01); emit(0xc1); } break;
+            case MEMONIC_vmmcall: { emit(TWO_BYTE_INSTRUCTION_PREFIX); emit(0x01); emit(0xd9); } break;
+            
+            case MEMONIC_insb: case MEMONIC_insw: case MEMONIC_insl:
+            case MEMONIC_outsb: case MEMONIC_outsw: case MEMONIC_outsl:{
+                u8 size = (u8)((inst->memonic == MEMONIC_insb || inst->memonic == MEMONIC_outsb) ? 1 :
+                               (inst->memonic == MEMONIC_insw || inst->memonic == MEMONIC_outsw) ? 2 : 4);
+                b32 is_outs = (inst->memonic == MEMONIC_outsb || inst->memonic == MEMONIC_outsw || inst->memonic == MEMONIC_outsl);
+                
+                if(size == 2) emit(LEGACY_OPERAND_SIZE_OVERRIDE_PREFIX);
+                emit((u8)((is_outs ? 0x6e : 0x6c) + (size == 1 ? 0 : 1)));
+            }break;
+            
+            case MEMONIC_inb: case MEMONIC_inw: case MEMONIC_inl:{
+                // After the AT&T swap: [0] = value (in al/ax/eax), [1] = port.
+                u8 size = (u8)((inst->memonic == MEMONIC_inb) ? 1 : (inst->memonic == MEMONIC_inw) ? 2 : 4);
+                
+                if(rhs->state == EMIT_LOCATION_immediate){
+                    emit((u8)(0xe4 + (size == 1 ? 0 : 1)));
+                    emit(rhs->value);
+                }else{
+                    emit_load_into_specific_gpr(context, rhs, REGISTER_D);
+                    if(size == 2) emit(LEGACY_OPERAND_SIZE_OVERRIDE_PREFIX);
+                    emit((u8)(0xec + (size == 1 ? 0 : 1)));
+                }
+            }break;
+            
+            case MEMONIC_outb: case MEMONIC_outw: case MEMONIC_outl:{
+                // After the AT&T swap: [0] = port, [1] = value.
+                u8 size = (u8)((inst->memonic == MEMONIC_outb) ? 1 : (inst->memonic == MEMONIC_outw) ? 2 : 4);
+                
+                if(lhs->state == EMIT_LOCATION_immediate){
+                    emit((u8)(0xe6 + (size == 1 ? 0 : 1)));
+                    emit(lhs->value);
+                }else{
+                    emit_load_into_specific_gpr(context, lhs, REGISTER_D);
+                    if(size == 2) emit(LEGACY_OPERAND_SIZE_OVERRIDE_PREFIX);
+                    emit((u8)(0xee + (size == 1 ? 0 : 1)));
+                }
             }break;
             
             case MEMONIC_ldmxcsr:{
@@ -808,11 +1083,13 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                 emit(0x0F); emit(0x01); emit(0xD0);
             }break;
             
-            case MEMONIC_movsb: case MEMONIC_stosb:{
+            case MEMONIC_movsb: case MEMONIC_stosb:
+            case MEMONIC_cmpsb: case MEMONIC_scasb: case MEMONIC_lodsb:{
                 emit_prefixes_and_opcode(context, user_prefixes, 0, 0, 0, 1, one_byte_opcode(memonic_to_opcode[inst->memonic]));
             }break;
             
-            case MEMONIC_movsw: case MEMONIC_stosw:{
+            case MEMONIC_movsw: case MEMONIC_stosw:
+            case MEMONIC_cmpsw: case MEMONIC_scasw: case MEMONIC_lodsw:{
                 emit_prefixes_and_opcode(context, user_prefixes, 0, 0, 0, 2, one_byte_opcode(memonic_to_opcode[inst->memonic]));
             }break;
             
@@ -827,7 +1104,12 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                 emit_prefixes_and_opcode(context, user_prefixes, 0, 0, 0, 4, one_byte_opcode(0xab));
             }break;
             
-            case MEMONIC_movsq: case MEMONIC_stosq:{
+            case MEMONIC_cmpsl: case MEMONIC_scasl: case MEMONIC_lodsl:{
+                emit_prefixes_and_opcode(context, user_prefixes, 0, 0, 0, 4, one_byte_opcode(memonic_to_opcode[inst->memonic]));
+            }break;
+            
+            case MEMONIC_movsq: case MEMONIC_stosq:
+            case MEMONIC_cmpsq: case MEMONIC_scasq: case MEMONIC_lodsq:{
                 emit_prefixes_and_opcode(context, user_prefixes, 0, 0, 0, 8, one_byte_opcode(memonic_to_opcode[inst->memonic]));
             }break;
             
@@ -865,7 +1147,9 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                     rhs = temp;
                 }
                 
-                struct emit_location *loaded = emit_load_gpr(context, rhs);
+                // @note: 'rhs' is also a destination (xchg swaps both operands), so it
+                //        must not be freed while loading it into a register.
+                struct emit_location *loaded = emit_load_without_freeing_gpr(context, rhs);
                 
                 u8 op = memonic_to_opcode[inst->memonic];
                 struct opcode opcode = (lhs->type->size == 1) ? one_byte_opcode(op) : one_byte_opcode(op + 1);
@@ -915,12 +1199,12 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                 }
             }break;
             
-            case MEMONIC_imul: case MEMONIC_mul: case MEMONIC_div: case MEMONIC_neg:{
+            case MEMONIC_imul: case MEMONIC_mul: case MEMONIC_div: case MEMONIC_neg: case MEMONIC_not:{
                 struct opcode opcode = (operand->type->size == 1) ? one_byte_opcode(0xf6) : one_byte_opcode(0xf7);
                 
                 // @note: All of this sucks!
                 struct emit_location *rdx = null;
-                if(operand->type->size != 1 && inst->memonic != MEMONIC_neg) rdx = asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_D, operand->type->size);
+                if(operand->type->size != 1 && inst->memonic != MEMONIC_neg && inst->memonic != MEMONIC_not) rdx = asm_block_load_registers_which_was_used_by_user(context, REGISTER_KIND_gpr, REGISTER_D, operand->type->size);
                 
                 u8 reg_extension = memonic_to_opcode[inst->memonic];
                 if(operand->state == EMIT_LOCATION_register_relative){
@@ -985,6 +1269,26 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
                 sll_push_back(jump_context->jump_list, node);
             }break;
             
+            case MEMONIC_call:{
+                if(operand->state == EMIT_LOCATION_register_relative){
+                    emit_register_relative_extended(context, user_prefixes, one_byte_opcode(REG_EXTENDED_OPCODE_FF), FF_CALL_REGM, operand);
+                }else{
+                    assert(operand->state == EMIT_LOCATION_loaded);
+                    emit_reg_extended_op(context, user_prefixes, one_byte_opcode(REG_EXTENDED_OPCODE_FF), FF_CALL_REGM, operand);
+                }
+            }break;
+            
+            case MEMONIC_ljmp:{
+                // 'FF /5': a far jump through a register or a memory operand, as in
+                // the kernel's 'ljmpl *%0' (arch/x86/kernel/reboot.c).
+                if(operand->state == EMIT_LOCATION_register_relative){
+                    emit_register_relative_extended(context, user_prefixes, one_byte_opcode(REG_EXTENDED_OPCODE_FF), 5, operand);
+                }else{
+                    assert(operand->state == EMIT_LOCATION_loaded);
+                    emit_reg_extended_op(context, user_prefixes, one_byte_opcode(REG_EXTENDED_OPCODE_FF), 5, operand);
+                }
+            }break;
+            
             case MEMONIC_seto:  case MEMONIC_setno:
             case MEMONIC_setc:  case MEMONIC_setnc:
             case MEMONIC_setz:  case MEMONIC_setnz:
@@ -1043,6 +1347,7 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
             }break;
             
             case MEMONIC_lzcnt:
+            case MEMONIC_tzcnt:
             case MEMONIC_bsf: case MEMONIC_bsr:{
                 struct emit_location *loaded = emit_load_without_freeing_gpr(context, lhs);
                 
@@ -1372,8 +1677,9 @@ func void emit_inline_asm_block(struct context *context, struct ir_asm_block *as
             }break;
             
             case MEMONIC_movnti:{
+                // '0F C3 /r': a non-temporal store of a *general purpose* register.
                 assert(lhs->state == EMIT_LOCATION_register_relative);
-                struct emit_location *loaded = emit_load_float(context, rhs);
+                struct emit_location *loaded = emit_load_gpr(context, rhs);
                 emit_register_relative_register(context, no_prefix(), two_byte_opcode(0xc3), loaded->loaded_register, lhs);
                 if(loaded != rhs) free_emit_location(context, loaded);
             }break;

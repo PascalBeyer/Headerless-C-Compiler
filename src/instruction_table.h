@@ -4,6 +4,7 @@ enum memonic{
     
     MEMONIC_lock_prefix,
     MEMONIC_repe_prefix,
+    MEMONIC_repne_prefix,
     
     MEMONIC_nop,
     
@@ -31,6 +32,8 @@ enum memonic{
     MEMONIC_jnle,
     
     MEMONIC_jmp,
+    MEMONIC_ljmp,
+    MEMONIC_call,
     
     MEMONIC_lea,
     
@@ -39,6 +42,7 @@ enum memonic{
     MEMONIC_adc, MEMONIC_sbb,
     MEMONIC_and, MEMONIC_sub,
     MEMONIC_xor, MEMONIC_cmp,
+    MEMONIC_test,
     
     // @WARNING: ordered in the same way as REG_OPCODE_* are!
     MEMONIC_rol, MEMONIC_ror,
@@ -56,6 +60,67 @@ enum memonic{
     MEMONIC_int3,
     MEMONIC_ud2,
     MEMONIC_ret,
+    MEMONIC_push, MEMONIC_pop,
+    MEMONIC_pushf, MEMONIC_pushfq,
+    MEMONIC_popf, MEMONIC_popfq,
+    MEMONIC_cli, MEMONIC_sti, MEMONIC_verw,
+    MEMONIC_hlt, MEMONIC_wbinvd, MEMONIC_swapgs,
+    
+    MEMONIC_lsl, MEMONIC_lar,
+    
+    MEMONIC_prefetchnta, MEMONIC_prefetcht0, MEMONIC_prefetcht1, MEMONIC_prefetcht2, MEMONIC_prefetchw,
+    MEMONIC_rdrand, MEMONIC_rdseed,
+    
+    MEMONIC_not,
+    
+    MEMONIC_fninit, MEMONIC_fwait,
+    MEMONIC_fnsave, MEMONIC_frstor, MEMONIC_fnstsw, MEMONIC_fnstcw,
+    
+    // x87 memory-operand instructions; the AT&T suffix selects the form.
+    MEMONIC_flds, MEMONIC_fldl, MEMONIC_fldt,
+    MEMONIC_fsts, MEMONIC_fstl,
+    MEMONIC_fstps, MEMONIC_fstpl, MEMONIC_fstpt,
+    MEMONIC_filds, MEMONIC_fildl, MEMONIC_fildq,
+    MEMONIC_fists, MEMONIC_fistl,
+    MEMONIC_fistps, MEMONIC_fistpl, MEMONIC_fistpq,
+    MEMONIC_fadds, MEMONIC_faddl,
+    MEMONIC_fsubs, MEMONIC_fsubl,
+    MEMONIC_fsubrs, MEMONIC_fsubrl,
+    MEMONIC_fmuls, MEMONIC_fmull,
+    MEMONIC_fdivs, MEMONIC_fdivl,
+    MEMONIC_fdivrs, MEMONIC_fdivrl,
+    MEMONIC_fcoms, MEMONIC_fcoml,
+    MEMONIC_fcomps, MEMONIC_fcompl,
+    MEMONIC_fldcw,
+    
+    // x87 register-stack instructions.
+    MEMONIC_fnclex, MEMONIC_emms,
+    MEMONIC_fld1, MEMONIC_fldz, MEMONIC_fldpi,
+    MEMONIC_faddp, MEMONIC_fmulp, MEMONIC_fsubp, MEMONIC_fsubrp,
+    MEMONIC_fdivp, MEMONIC_fdivrp, MEMONIC_fcompp,
+    MEMONIC_fxsave, MEMONIC_fxsave64, MEMONIC_fxrstor, MEMONIC_fxrstor64,
+    MEMONIC_xsave, MEMONIC_xsave64, MEMONIC_xrstor, MEMONIC_xrstor64,
+    MEMONIC_xsaveopt, MEMONIC_xsaveopt64, MEMONIC_xsavec, MEMONIC_xsavec64,
+    MEMONIC_xsaves, MEMONIC_xsaves64, MEMONIC_xrstors, MEMONIC_xrstors64,
+    MEMONIC_xsetbv,
+    
+    MEMONIC_monitor, MEMONIC_monitorx, MEMONIC_mwait, MEMONIC_mwaitx,
+    
+    MEMONIC_rdmsr, MEMONIC_wrmsr, MEMONIC_rdpmc,
+    
+    MEMONIC_sldt, MEMONIC_str, MEMONIC_lldt, MEMONIC_ltr,
+    MEMONIC_sgdt, MEMONIC_sidt, MEMONIC_lgdt, MEMONIC_lidt,
+    MEMONIC_invlpg, MEMONIC_invpcid,
+    
+    MEMONIC_rdfsbase, MEMONIC_rdgsbase, MEMONIC_wrfsbase, MEMONIC_wrgsbase,
+    
+    MEMONIC_vmcall, MEMONIC_vmmcall,
+    
+    MEMONIC_insb, MEMONIC_insw, MEMONIC_insl,
+    MEMONIC_outsb, MEMONIC_outsw, MEMONIC_outsl,
+    
+    MEMONIC_inb, MEMONIC_inw, MEMONIC_inl,
+    MEMONIC_outb, MEMONIC_outw, MEMONIC_outl,
     
     MEMONIC_inc, MEMONIC_dec,
     MEMONIC_neg,
@@ -72,6 +137,7 @@ enum memonic{
     
     MEMONIC_popcnt,
     MEMONIC_lzcnt,
+    MEMONIC_tzcnt,
     
     // @WARNING: these must be in the order of opcode as we use the formula
     //               'opcode = 0x90 + memonic - MEMONIC_seto'
@@ -107,6 +173,18 @@ enum memonic{
     MEMONIC_stosw,
     MEMONIC_stosd,
     MEMONIC_stosq,
+    MEMONIC_cmpsb,
+    MEMONIC_cmpsw,
+    MEMONIC_cmpsl,
+    MEMONIC_cmpsq,
+    MEMONIC_scasb,
+    MEMONIC_scasw,
+    MEMONIC_scasl,
+    MEMONIC_scasq,
+    MEMONIC_lodsb,
+    MEMONIC_lodsw,
+    MEMONIC_lodsl,
+    MEMONIC_lodsq,
     
     MEMONIC_int,
     MEMONIC_syscall,
@@ -389,10 +467,11 @@ static struct{
     
     [MEMONIC_return_from_inline_asm_function] = {.memonic = const_string("return"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_reg | ASM_OP_KIND_xmm | ASM_OP_KIND_ymm },
     [MEMONIC_bytes] = {.memonic = const_string("bytes"), .amount_of_operands = 0}, // We handle this manually.
-    [MEMONIC_label] = {.memonic = const_string("<label>"), .amount_of_operands = 0}, // This is just here for the system not to complain.
+    [MEMONIC_label] = {.memonic = const_string("<label>"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_label}, // This is just here for the system not to complain.
     
     [MEMONIC_lock_prefix] = {.memonic = const_string("lock") },
     [MEMONIC_repe_prefix] = {.memonic = const_string("repe") },
+    [MEMONIC_repne_prefix] = {.memonic = const_string("repne") },
     [MEMONIC_nop] = {.memonic = const_string("nop") },
     
     [MEMONIC_xgetbv] = {.memonic = const_string("xgetbv"), .amount_of_operands = 0 },
@@ -403,6 +482,145 @@ static struct{
     [MEMONIC_int3]   = {.memonic = const_string("int3"),   .amount_of_operands = 0 },
     [MEMONIC_ud2]   = {.memonic = const_string("ud2"),   .amount_of_operands = 0 },
     [MEMONIC_ret]    = {.memonic = const_string("ret"),    .amount_of_operands = 0 },
+    [MEMONIC_push]   = {.memonic = const_string("push"),   .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm | ASM_OP_KIND_imm8 | ASM_OP_KIND_imm16 | ASM_OP_KIND_imm32 },
+    [MEMONIC_pop]    = {.memonic = const_string("pop"),    .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    [MEMONIC_pushf]  = {.memonic = const_string("pushf"),  .amount_of_operands = 0 },
+    [MEMONIC_pushfq] = {.memonic = const_string("pushfq"), .amount_of_operands = 0 },
+    [MEMONIC_popf]   = {.memonic = const_string("popf"),   .amount_of_operands = 0 },
+    [MEMONIC_popfq]  = {.memonic = const_string("popfq"),  .amount_of_operands = 0 },
+    [MEMONIC_cli]    = {.memonic = const_string("cli"),    .amount_of_operands = 0 },
+    [MEMONIC_sti]    = {.memonic = const_string("sti"),    .amount_of_operands = 0 },
+    [MEMONIC_verw]   = {.memonic = const_string("verw"),   .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    [MEMONIC_hlt]    = {.memonic = const_string("hlt"),    .amount_of_operands = 0 },
+    [MEMONIC_wbinvd] = {.memonic = const_string("wbinvd"), .amount_of_operands = 0 },
+    [MEMONIC_swapgs] = {.memonic = const_string("swapgs"), .amount_of_operands = 0 },
+    [MEMONIC_lsl]    = {.memonic = const_string("lsl"),    .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm },
+    [MEMONIC_lar]    = {.memonic = const_string("lar"),    .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm },
+    
+    [MEMONIC_prefetchnta] = {.memonic = const_string("prefetchnta"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_prefetcht0]  = {.memonic = const_string("prefetcht0"),  .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_prefetcht1]  = {.memonic = const_string("prefetcht1"),  .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_prefetcht2]  = {.memonic = const_string("prefetcht2"),  .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_prefetchw]   = {.memonic = const_string("prefetchw"),   .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_rdrand]      = {.memonic = const_string("rdrand"),      .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    [MEMONIC_rdseed]      = {.memonic = const_string("rdseed"),      .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    
+    [MEMONIC_not]    = {.memonic = const_string("not"),    .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    
+    [MEMONIC_fninit] = {.memonic = const_string("fninit"), .amount_of_operands = 0 },
+    [MEMONIC_fwait]  = {.memonic = const_string("fwait"),  .amount_of_operands = 0 },
+    [MEMONIC_fnsave] = {.memonic = const_string("fnsave"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_frstor] = {.memonic = const_string("frstor"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_fnstsw] = {.memonic = const_string("fnstsw"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    [MEMONIC_fnstcw] = {.memonic = const_string("fnstcw"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    
+    [MEMONIC_flds]  = {.memonic = const_string("flds"),  .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fldl]  = {.memonic = const_string("fldl"),  .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fldt]  = {.memonic = const_string("fldt"),  .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fsts]  = {.memonic = const_string("fsts"),  .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fstl]  = {.memonic = const_string("fstl"),  .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fstps] = {.memonic = const_string("fstps"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fstpl] = {.memonic = const_string("fstpl"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fstpt] = {.memonic = const_string("fstpt"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_filds] = {.memonic = const_string("filds"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fildl] = {.memonic = const_string("fildl"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fildq] = {.memonic = const_string("fildq"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fists] = {.memonic = const_string("fists"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fistl] = {.memonic = const_string("fistl"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fistps] = {.memonic = const_string("fistps"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fistpl] = {.memonic = const_string("fistpl"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fistpq] = {.memonic = const_string("fistpq"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fadds] = {.memonic = const_string("fadds"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_faddl] = {.memonic = const_string("faddl"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fsubs] = {.memonic = const_string("fsubs"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fsubl] = {.memonic = const_string("fsubl"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fsubrs] = {.memonic = const_string("fsubrs"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fsubrl] = {.memonic = const_string("fsubrl"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fmuls] = {.memonic = const_string("fmuls"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fmull] = {.memonic = const_string("fmull"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fdivs] = {.memonic = const_string("fdivs"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fdivl] = {.memonic = const_string("fdivl"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fdivrs] = {.memonic = const_string("fdivrs"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fdivrl] = {.memonic = const_string("fdivrl"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fcoms] = {.memonic = const_string("fcoms"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fcoml] = {.memonic = const_string("fcoml"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fcomps] = {.memonic = const_string("fcomps"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fcompl] = {.memonic = const_string("fcompl"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    [MEMONIC_fldcw] = {.memonic = const_string("fldcw"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_mem },
+    
+    [MEMONIC_fnclex] = {.memonic = const_string("fnclex"), .amount_of_operands = 0 },
+    [MEMONIC_emms]   = {.memonic = const_string("emms"),   .amount_of_operands = 0 },
+    [MEMONIC_fld1]   = {.memonic = const_string("fld1"),   .amount_of_operands = 0 },
+    [MEMONIC_fldz]   = {.memonic = const_string("fldz"),   .amount_of_operands = 0 },
+    [MEMONIC_fldpi]  = {.memonic = const_string("fldpi"),  .amount_of_operands = 0 },
+    [MEMONIC_faddp]  = {.memonic = const_string("faddp"),  .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm },
+    [MEMONIC_fmulp]  = {.memonic = const_string("fmulp"),  .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm },
+    [MEMONIC_fsubp]  = {.memonic = const_string("fsubp"),  .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm },
+    [MEMONIC_fsubrp] = {.memonic = const_string("fsubrp"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm },
+    [MEMONIC_fdivp]  = {.memonic = const_string("fdivp"),  .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm },
+    [MEMONIC_fdivrp] = {.memonic = const_string("fdivrp"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm },
+    [MEMONIC_fcompp] = {.memonic = const_string("fcompp"), .amount_of_operands = 0 },
+    
+    [MEMONIC_fxsave]      = {.memonic = const_string("fxsave"),      .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_fxsave64]    = {.memonic = const_string("fxsave64"),    .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_fxrstor]     = {.memonic = const_string("fxrstor"),     .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_fxrstor64]   = {.memonic = const_string("fxrstor64"),   .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xsave]       = {.memonic = const_string("xsave"),       .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xsave64]     = {.memonic = const_string("xsave64"),     .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xrstor]      = {.memonic = const_string("xrstor"),      .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xrstor64]    = {.memonic = const_string("xrstor64"),    .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xsaveopt]    = {.memonic = const_string("xsaveopt"),    .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xsaveopt64]  = {.memonic = const_string("xsaveopt64"),  .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xsavec]      = {.memonic = const_string("xsavec"),      .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xsavec64]    = {.memonic = const_string("xsavec64"),    .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xsaves]      = {.memonic = const_string("xsaves"),      .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xsaves64]    = {.memonic = const_string("xsaves64"),    .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xrstors]     = {.memonic = const_string("xrstors"),     .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_xrstors64]   = {.memonic = const_string("xrstors64"),   .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    
+    [MEMONIC_xsetbv]  = {.memonic = const_string("xsetbv"),  .amount_of_operands = 0 },
+    [MEMONIC_monitor] = {.memonic = const_string("monitor"), .amount_of_operands = 0 },
+    [MEMONIC_monitorx] = {.memonic = const_string("monitorx"), .amount_of_operands = 0 },
+    [MEMONIC_mwait]   = {.memonic = const_string("mwait"),   .amount_of_operands = 0 },
+    [MEMONIC_mwaitx]  = {.memonic = const_string("mwaitx"),  .amount_of_operands = 0 },
+    
+    [MEMONIC_rdmsr] = {.memonic = const_string("rdmsr"), .amount_of_operands = 0 },
+    [MEMONIC_wrmsr] = {.memonic = const_string("wrmsr"), .amount_of_operands = 0 },
+    [MEMONIC_rdpmc] = {.memonic = const_string("rdpmc"), .amount_of_operands = 0 },
+    
+    [MEMONIC_sldt] = {.memonic = const_string("sldt"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    [MEMONIC_str]  = {.memonic = const_string("str"),  .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    [MEMONIC_lldt] = {.memonic = const_string("lldt"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    [MEMONIC_ltr]  = {.memonic = const_string("ltr"),  .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    
+    [MEMONIC_sgdt] = {.memonic = const_string("sgdt"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_sidt] = {.memonic = const_string("sidt"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_lgdt] = {.memonic = const_string("lgdt"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_lidt] = {.memonic = const_string("lidt"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_invlpg] = {.memonic = const_string("invlpg"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg },
+    [MEMONIC_invpcid] = {.memonic = const_string("invpcid"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm | ASM_OP_KIND_mem128 },
+    
+    [MEMONIC_rdfsbase] = {.memonic = const_string("rdfsbase"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    [MEMONIC_rdgsbase] = {.memonic = const_string("rdgsbase"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    [MEMONIC_wrfsbase] = {.memonic = const_string("wrfsbase"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    [MEMONIC_wrgsbase] = {.memonic = const_string("wrgsbase"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    
+    [MEMONIC_vmcall]  = {.memonic = const_string("vmcall"),  .amount_of_operands = 0 },
+    [MEMONIC_vmmcall] = {.memonic = const_string("vmmcall"), .amount_of_operands = 0 },
+    
+    [MEMONIC_insb]  = {.memonic = const_string("insb"),  .amount_of_operands = 0 },
+    [MEMONIC_insw]  = {.memonic = const_string("insw"),  .amount_of_operands = 0 },
+    [MEMONIC_insl]  = {.memonic = const_string("insl"),  .amount_of_operands = 0 },
+    [MEMONIC_outsb] = {.memonic = const_string("outsb"), .amount_of_operands = 0 },
+    [MEMONIC_outsw] = {.memonic = const_string("outsw"), .amount_of_operands = 0 },
+    [MEMONIC_outsl] = {.memonic = const_string("outsl"), .amount_of_operands = 0 },
+    
+    [MEMONIC_inb]  = {.memonic = const_string("inb"),  .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_imm8 | ASM_OP_KIND_reg16 },
+    [MEMONIC_inw]  = {.memonic = const_string("inw"),  .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_imm8 | ASM_OP_KIND_reg16 },
+    [MEMONIC_inl]  = {.memonic = const_string("inl"),  .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_imm8 | ASM_OP_KIND_reg16 },
+    [MEMONIC_outb] = {.memonic = const_string("outb"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_imm8 | ASM_OP_KIND_reg16, .operand_kind_flags[1] = ASM_OP_KIND_any_regm },
+    [MEMONIC_outw] = {.memonic = const_string("outw"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_imm8 | ASM_OP_KIND_reg16, .operand_kind_flags[1] = ASM_OP_KIND_any_regm },
+    [MEMONIC_outl] = {.memonic = const_string("outl"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_imm8 | ASM_OP_KIND_reg16, .operand_kind_flags[1] = ASM_OP_KIND_any_regm },
     [MEMONIC_syscall] = {.memonic = const_string("syscall"), .amount_of_operands = 0},
     
     [MEMONIC_movsb]  = {.memonic = const_string("movsb"), .amount_of_operands = 0 },
@@ -412,6 +630,18 @@ static struct{
     [MEMONIC_stosw]  = {.memonic = const_string("stosw"), .amount_of_operands = 0 },
     [MEMONIC_stosd]  = {.memonic = const_string("stosd"), .amount_of_operands = 0 },
     [MEMONIC_stosq]  = {.memonic = const_string("stosq"), .amount_of_operands = 0 },
+    [MEMONIC_cmpsb]  = {.memonic = const_string("cmpsb"), .amount_of_operands = 0 },
+    [MEMONIC_cmpsw]  = {.memonic = const_string("cmpsw"), .amount_of_operands = 0 },
+    [MEMONIC_cmpsl]  = {.memonic = const_string("cmpsl"), .amount_of_operands = 0 },
+    [MEMONIC_cmpsq]  = {.memonic = const_string("cmpsq"), .amount_of_operands = 0 },
+    [MEMONIC_scasb]  = {.memonic = const_string("scasb"), .amount_of_operands = 0 },
+    [MEMONIC_scasw]  = {.memonic = const_string("scasw"), .amount_of_operands = 0 },
+    [MEMONIC_scasl]  = {.memonic = const_string("scasl"), .amount_of_operands = 0 },
+    [MEMONIC_scasq]  = {.memonic = const_string("scasq"), .amount_of_operands = 0 },
+    [MEMONIC_lodsb]  = {.memonic = const_string("lodsb"), .amount_of_operands = 0 },
+    [MEMONIC_lodsw]  = {.memonic = const_string("lodsw"), .amount_of_operands = 0 },
+    [MEMONIC_lodsl]  = {.memonic = const_string("lodsl"), .amount_of_operands = 0 },
+    [MEMONIC_lodsq]  = {.memonic = const_string("lodsq"), .amount_of_operands = 0 },
     
     [MEMONIC_pause]  = {.memonic = const_string("pause"), .amount_of_operands = 0},
     
@@ -433,6 +663,8 @@ static struct{
     [MEMONIC_jnle] = {.memonic = const_string("jnle"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_label },
     
     [MEMONIC_jmp] = {.memonic = const_string("jmp"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_label },
+    [MEMONIC_ljmp] = {.memonic = const_string("ljmp"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm },
+    [MEMONIC_call] = {.memonic = const_string("call"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm | ASM_OP_KIND_label },
     
     [MEMONIC_clflush] = {.memonic = const_string("clflush"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg},
     [MEMONIC_int]  = {.memonic = const_string("int"), .amount_of_operands = 1, .operand_kind_flags[0] = ASM_OP_KIND_imm8 },
@@ -499,6 +731,7 @@ static struct{
     [MEMONIC_sub] = {.memonic = const_string("sub"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm | ASM_OP_KIND_imm8 | ASM_OP_KIND_imm16 | ASM_OP_KIND_imm32 },
     [MEMONIC_xor] = {.memonic = const_string("xor"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm | ASM_OP_KIND_imm8 | ASM_OP_KIND_imm16 | ASM_OP_KIND_imm32 },
     [MEMONIC_cmp] = {.memonic = const_string("cmp"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm | ASM_OP_KIND_imm8 | ASM_OP_KIND_imm16 | ASM_OP_KIND_imm32 },
+    [MEMONIC_test] = {.memonic = const_string("test"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_regm | ASM_OP_KIND_imm8 | ASM_OP_KIND_imm16 | ASM_OP_KIND_imm32 },
     
     // @note: we use ASM_OP_KIND_any_gpr for the right side as opposed to reg8 or some cl thing.
     //        we then check for cl manually. Maybe we should have a cl thing tho.
@@ -526,13 +759,14 @@ static struct{
     [MEMONIC_bsr]    = {.memonic = const_string("bsr"),   .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_non_reg8, .operand_kind_flags[1] = ASM_OP_KIND_non_regm8 },
     [MEMONIC_popcnt] = {.memonic = const_string("popcnt"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_non_reg8, .operand_kind_flags[1] = ASM_OP_KIND_non_regm8 },
     [MEMONIC_lzcnt]  = {.memonic = const_string("lzcnt"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_non_reg8, .operand_kind_flags[1] = ASM_OP_KIND_non_regm8 },
+    [MEMONIC_tzcnt]  = {.memonic = const_string("tzcnt"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_non_reg8, .operand_kind_flags[1] = ASM_OP_KIND_non_regm8 },
     
     [MEMONIC_xadd]    = {.memonic = const_string("xadd"),    .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_reg},
     [MEMONIC_cmpxchg] = {.memonic = const_string("cmpxchg"), .amount_of_operands = 2, .operand_kind_flags[0] = ASM_OP_KIND_any_regm, .operand_kind_flags[1] = ASM_OP_KIND_any_reg},
     
     // @note: allow any size as pointer. The 8b/16b already makes you think about the size.
     [MEMONIC_cmpxchg8b]  = {.memonic = const_string("cmpxchg8b"),  .amount_of_operands = 1, .operand_kind_flags[0] = (ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg) },
-    [MEMONIC_cmpxchg16b] = {.memonic = const_string("cmpxchg16b"), .amount_of_operands = 1, .operand_kind_flags[0] = (ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg) },
+    [MEMONIC_cmpxchg16b] = {.memonic = const_string("cmpxchg16b"), .amount_of_operands = 1, .operand_kind_flags[0] = (ASM_OP_KIND_any_regm & ~ASM_OP_KIND_any_reg) | ASM_OP_KIND_mem128 },
     
     //
     // SSE instructions
