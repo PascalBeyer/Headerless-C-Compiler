@@ -5543,7 +5543,7 @@ case NUMBER_KIND_##type:{ \
                         operand.resolved_type = &new_vector_type->base;
                         operand.defined_type = null;
                     }else{
-                        report_error(context, test, "Member string is invalid for vector. Valid members look something like 'm128_i16', 'm256d_f64' or 'm128i_u32'. (m{size}{type}_{new-type}).");
+                        report_error(context, test, "Member string is invalid for vector. Valid members look something like 'm128_i16', 'm256d_f64' or 'm128i_u32'. (m<size><type>_<new-type>).");
                     }
                 }else{
                     
@@ -5612,7 +5612,7 @@ case NUMBER_KIND_##type:{ \
                         operand.resolved_type = &new_vector_type->base;
                         operand.defined_type = null;
                     }else{
-                        report_error(context, test, "Member string is invalid for vector. Valid members look something like 'm128_i16', 'm256d_f64' or 'm128i_u32'. (m{size}{type}_{new-type}).");
+                        report_error(context, test, "Member string is invalid for vector. Valid members look something like 'm128_i16', 'm256d_f64' or 'm128i_u32'. (m<size><type>_<new-type>).");
                     }
                 }else{
                     
