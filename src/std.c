@@ -618,7 +618,7 @@ int _fltused;
 void *memset(void *mem, int val, size_t amount);
 void *memcpy(void *dest, const void *source, size_t amount);
 
-#elif defined(_MSC_VER)
+#elif defined(_MSC_VER) && !defined(HLC_USE_LIBC)
 
 // 
 // CRT Stuff.

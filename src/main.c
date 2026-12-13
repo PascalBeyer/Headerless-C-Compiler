@@ -4634,7 +4634,13 @@ int main(int argc, char *argv[]){
     // Only enable the debugger check once we know that we are not acting as a
     // linker driver. PTRACE_TRACEME interferes with spawning the system linker.
     // 
+    // Do not do this in the in-process fuzzer: PTRACE_TRACEME makes the fuzzer
+    // process traced by its parent, and the SIGALRM watchdog then stops in
+    // ptrace_stop instead of running the handler (leaving dead workers behind).
+    // 
+#if !defined(FUZZING)
     if(ptrace(PTRACE_TRACEME, 0, NULL, 0) == -1) __is_debugger_present = 1;
+#endif
 #endif
     
     if(!sll_is_empty(object_files.list)){

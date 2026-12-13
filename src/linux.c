@@ -104,6 +104,9 @@ struct os_virtual_buffer os_reserve_memory(void *desired_base, smm reserve_size)
 }
 
 void os_free_memory_all(void *memory_to_free, size_t size){
+#ifdef FUZZING
+    fuzz_os_allocation_forget(memory_to_free);
+#endif
     munmap(memory_to_free, size);
 }
 
